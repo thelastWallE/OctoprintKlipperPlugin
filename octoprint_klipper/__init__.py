@@ -96,6 +96,8 @@ class KlipperPlugin(
         self._octoklipper_logger = logging.getLogger("octoprint.plugins.klipper.debug")
         self._get_throttled = lambda: False
         self._install_task = None
+        self._moonraker_info = None
+        self._connector_warning = None
 
     # -- Startup Plugin
     def on_startup(self, host, port):
@@ -219,15 +221,45 @@ class KlipperPlugin(
         # still holds the old one, and Settings.save() skips untouched paths.
         self._settings.save(force=True, trigger_event=True)
 
+    def _config_path_candidates(self):
+        """KIAUH config directories we suggest and accept as a wizard fix.
+
+        Klipper reads ``printer.cfg`` from ``~/printer_data/config``; KIAUH
+        installs it under the home of the user that ran it, which may differ
+        from the user OctoPrint runs as. Only directories that actually hold a
+        ``printer.cfg`` are offered — switching to an empty one gains nothing.
+        """
+        candidates = []
+        modern = os.path.expanduser(SetupWizard.MODERN_CONFIG_DIR)
+        for path in [modern] + SetupWizard.find_kiauh_config_dirs():
+            if (
+                path
+                and path not in candidates
+                and os.path.isfile(os.path.join(path, "printer.cfg"))
+            ):
+                candidates.append(path)
+        return candidates
+
     def _serial_port_candidates(self):
-        """Klipper serial ports we suggest and accept as a wizard fix."""
+        """Klipper serial ports we suggest and accept as a wizard fix.
+
+        ``lexists`` (not ``exists``): Klipper writes klippy.serial as a symlink
+        to a pty that only resolves while Klipper runs. KIAUH also installs
+        Klipper under the home of the user that ran it, which is not necessarily
+        the user OctoPrint runs as, so other homes are searched too.
+        """
         candidates = []
         modern = os.path.expanduser(SetupWizard.MODERN_SERIAL_PORT)
-        if os.path.exists(modern):
-            candidates.append(SetupWizard.MODERN_SERIAL_PORT)
+        if os.path.lexists(modern):
+            candidates.append(modern)
+        for path in SetupWizard.find_modern_serial_ports():
+            if path not in candidates:
+                candidates.append(path)
         return candidates
 
     def on_after_startup(self):
+        self._notify_about_moonraker_connector()
+
         klipper_port = self._settings.get(["connection", "port"])
         ports_path = self._additional_ports_path()
         additional_ports = self._settings.global_get(ports_path) or []
@@ -235,13 +267,54 @@ class KlipperPlugin(
             ["configuration", "debug_logging"]
         )
 
+        # Klipper (KIAUH) reads printer.cfg from ~/printer_data/config while
+        # OctoKlipper defaults to ~/klipper_configs, so uploads landed where
+        # Klipper never looks. Switch once, but only when the configured
+        # directory does not exist — a working setup is never touched.
+        configured_config_path = self._resolve_config_path()
+        detected_config_path = SetupWizard.preferred_config_path(
+            configured_config_path,
+            os.path.isfile(self._resolve_baseconfig()),
+            candidates=self._config_path_candidates(),
+        )
+        if detected_config_path:
+            baseconfig = os.path.join(detected_config_path, "printer.cfg")
+            self._settings.set(["configuration", "config_path"], detected_config_path)
+            if os.path.isfile(baseconfig):
+                self._settings.set(["configuration", "baseconfig"], baseconfig)
+            self._settings.save()
+            logger.log_info(
+                self,
+                "Switched the klipper config directory from {} to {}.".format(
+                    configured_config_path, detected_config_path
+                ),
+                only_logging=False,
+            )
+
+        # OctoPrint passes additional ports to glob.glob(), which does not
+        # expand "~" or environment variables, so a tilde path never shows up in
+        # its port list and cannot be opened. Older versions stored the modern
+        # port as "~/printer_data/comms/klippy.serial", so expand it once.
+        klipper_port, additional_ports, expanded = SetupWizard.normalize_serial_ports(
+            klipper_port, additional_ports
+        )
+        if expanded:
+            self._settings.set(["connection", "port"], klipper_port)
+            self._settings.global_set(ports_path, additional_ports)
+            self._settings.save()
+            logger.log_info(
+                self,
+                "Expanded the klipper serial port settings to absolute paths.",
+                only_logging=False,
+            )
+
         # Modern Klipper writes its virtual serial port to
         # ~/printer_data/comms/klippy.serial and never creates /tmp/printer, so
         # the legacy default can never work on such an install. Upgrade it once
         # the modern port file shows up (a port the user chose is left alone).
         modern_port = SetupWizard.preferred_serial_port(
             klipper_port,
-            os.path.exists(os.path.expanduser(SetupWizard.MODERN_SERIAL_PORT)),
+            os.path.lexists(os.path.expanduser(SetupWizard.MODERN_SERIAL_PORT)),
         )
         if modern_port:
             additional_ports = SetupWizard.with_serial_port(
@@ -270,6 +343,56 @@ class KlipperPlugin(
                 ),
                 only_logging=False,
             )
+
+    def _notify_about_moonraker_connector(self):
+        """Tell the user when the Moonraker Connector is installed.
+
+        The connector's README declares it incompatible with OctoKlipper, so the
+        user has to know before the connection panel stops behaving as expected.
+        The plugin info is kept for the UI, which renders a localized note for
+        clients that connect after the startup message went out (nobody is
+        connected yet when the server starts).
+        """
+        self._moonraker_info = self._plugin_manager.get_plugin_info(
+            SetupWizard.MOONRAKER_CONNECTOR_ID
+        )
+        notice = SetupWizard.moonraker_startup_notice(self._moonraker_info)
+        if not notice:
+            return
+
+        self._logger.warning(notice)
+        self._plugin_manager.send_plugin_message(
+            self._identifier,
+            {
+                "type": "PopUp",
+                "subtype": "notice",
+                "title": gettext("Moonraker Connector"),
+                "payload": notice,
+            },
+        )
+
+    def _notify_about_connector_responses(self, connector):
+        """Tell the user when the active connector hides printer responses.
+
+        OctoPrint fires the gcode protocol hooks OctoKlipper parses in the serial
+        connector only, so a connector like Moonraker connects fine but none of
+        its response lines ever reach OctoKlipper.
+        """
+        warning = SetupWizard.connector_response_warning(connector)
+        if not warning or warning == self._connector_warning:
+            return
+
+        self._connector_warning = warning
+        self._logger.warning(warning)
+        # The text is built in the client from this connector name: events fire
+        # outside a request, where gettext would only ever return English.
+        self._plugin_manager.send_plugin_message(
+            self._identifier,
+            {
+                "type": "ConnectorWarning",
+                "connector": connector,
+            },
+        )
 
     # -- Settings Plugin
 
@@ -305,7 +428,13 @@ class KlipperPlugin(
         # TODO #69 put some settings on the localStorage
         return dict(
             connection=dict(
-                port="~/printer_data/comms/klippy.serial",
+                # Absolute on purpose: OctoPrint passes additional ports to
+                # glob.glob(), which does not expand "~", so a tilde default
+                # never appears in its port list.
+                port=SetupWizard.absolute_serial_port(
+                    SetupWizard.MODERN_SERIAL_PORT
+                )
+                or SetupWizard.MODERN_SERIAL_PORT,
                 replace_connection_panel=True,
                 hide_editor_button=False,
                 hide_config_button=False,
@@ -584,6 +713,12 @@ class KlipperPlugin(
             "resolved_config_path_exists": os.path.isdir(resolved_config_path),
             "resolved_baseconfig": resolved_baseconfig,
             "resolved_baseconfig_exists": os.path.isfile(resolved_baseconfig),
+            "moonraker_notice": SetupWizard.moonraker_startup_notice(
+                getattr(self, "_moonraker_info", None)
+            ),
+            "moonraker_notice_version": SetupWizard.moonraker_version(
+                getattr(self, "_moonraker_info", None)
+            ),
         }
 
     # -- Asset Plugin
@@ -617,14 +752,28 @@ class KlipperPlugin(
         if event == "Connecting":
             logger.log_info(self, "Klipper: Connecting ...", only_logging=False)
         elif event == "Connected":
+            # Only the serial connector reports a baudrate; others (e.g.
+            # Moonraker) report a host and port instead.
+            if payload.get("baudrate"):
+                connection = "{} @{}bps".format(
+                    payload.get("port"), payload["baudrate"]
+                )
+            elif payload.get("host"):
+                connection = "{}:{}".format(
+                    payload["host"], payload.get("port") or ""
+                )
+            else:
+                connection = str(
+                    payload.get("port") or payload.get("connector") or "unknown"
+                )
             logger.log_info(
                 self,
-                "Klipper: Connected to host via {} @{}bps".format(
-                    payload["port"], payload["baudrate"]
-                ),
+                "Klipper: Connected to host via {}".format(connection),
                 only_logging=False,
             )
+            self._notify_about_connector_responses(payload.get("connector"))
         elif event == "Disconnected":
+            self._connector_warning = None
             logger.log_info(self, "Klipper: Disconnected from host", only_logging=False)
 
         elif event == "Error":
@@ -846,9 +995,19 @@ class KlipperPlugin(
         klipper_port = self._settings.get(["connection", "port"])
         ports_path = self._additional_ports_path()
         additional_ports = self._settings.global_get(ports_path) or []
-        port_exists = os.path.exists(os.path.expanduser(klipper_port or ""))
+        # Symlink-aware: klippy.serial is a link to a pty that only exists while
+        # Klipper runs, so a dangling link is not a missing port.
+        port_state = SetupWizard.serial_port_state(klipper_port)
 
         candidates = self._serial_port_candidates()
+        config_candidates = self._config_path_candidates()
+        config_check = SetupWizard.check_config_dir(
+            config_path,
+            baseconfig,
+            os.path.isdir(config_path),
+            baseconfig_exists,
+            candidates=config_candidates,
+        )
 
         error_handling = self._get_error_handling()
 
@@ -865,6 +1024,9 @@ class KlipperPlugin(
 
         moonraker_info = self._plugin_manager.get_plugin_info(
             SetupWizard.MOONRAKER_CONNECTOR_ID
+        )
+        connector = self._settings.global_get(
+            ["printerConnection", "preferred", "connector"]
         )
 
         return dict(
@@ -887,6 +1049,8 @@ class KlipperPlugin(
                 config_path_exists=os.path.isdir(config_path),
                 baseconfig=baseconfig,
                 baseconfig_exists=baseconfig_exists,
+                detected_config_path=config_check["suggestion"],
+                check=config_check,
                 tree=tree,
                 missing_includes=missing_includes,
                 sections=sections,
@@ -894,13 +1058,16 @@ class KlipperPlugin(
             ),
             serial=dict(
                 port=klipper_port,
-                port_exists=port_exists,
+                port_exists=port_state["exists"],
+                port_is_symlink=port_state["is_symlink"],
+                port_target=port_state["target"],
+                port_dangling=port_state["dangling"],
                 additional_ports=additional_ports,
                 additional_ports_path=ports_path,
                 check=SetupWizard.check_serial_port(
                     klipper_port,
                     additional_ports,
-                    port_exists,
+                    port_state,
                     candidates=candidates,
                 ),
                 error_handling=SetupWizard.check_error_handling(error_handling),
@@ -909,9 +1076,8 @@ class KlipperPlugin(
                 replace_connection_panel=self._settings.get_boolean(
                     ["connection", "replace_connection_panel"]
                 ),
-                connector=self._settings.global_get(
-                    ["printerConnection", "preferred", "connector"]
-                ),
+                connector=connector,
+                responses_available=SetupWizard.connector_reads_responses(connector),
             ),
             moonraker=SetupWizard.check_moonraker(moonraker_info),
             expected_status_error=SetupWizard.EXPECTED_STATUS_ERROR,
@@ -926,8 +1092,11 @@ class KlipperPlugin(
         action = data.get("action")
 
         if action == "addPort":
-            klipper_port = self._settings.get(["connection", "port"])
-            if not klipper_port or not os.path.isabs(os.path.expanduser(klipper_port)):
+            configured = self._settings.get(["connection", "port"])
+            # Store the absolute path: OctoPrint's port list goes through
+            # glob.glob(), which does not expand "~".
+            klipper_port = SetupWizard.absolute_serial_port(configured)
+            if not klipper_port:
                 return flask.jsonify(
                     status="error",
                     message=gettext(
@@ -935,11 +1104,16 @@ class KlipperPlugin(
                     ),
                 )
             ports_path = self._additional_ports_path()
-            additional_ports = self._settings.global_get(ports_path) or []
+            additional_ports = [
+                SetupWizard.absolute_serial_port(entry) or entry
+                for entry in (self._settings.global_get(ports_path) or [])
+            ]
             if klipper_port not in additional_ports:
                 additional_ports.append(klipper_port)
-                self._settings.global_set(ports_path, additional_ports)
-                self._settings.save(force=True, trigger_event=True)
+            if configured != klipper_port:
+                self._settings.set(["connection", "port"], klipper_port)
+            self._settings.global_set(ports_path, additional_ports)
+            self._settings.save(force=True, trigger_event=True)
             return flask.jsonify(status="ok", path=ports_path)
 
         if action == "setErrorHandling":
@@ -953,15 +1127,17 @@ class KlipperPlugin(
             return flask.jsonify(status="ok", value=value)
 
         if action == "setPort":
-            value = data.get("value")
-            if not value or not os.path.isabs(os.path.expanduser(value)):
+            # Store the absolute path: OctoPrint's port list goes through
+            # glob.glob(), which does not expand "~".
+            port = SetupWizard.absolute_serial_port(data.get("value"))
+            if not port:
                 return flask.jsonify(
                     status="error",
                     message=gettext("The serial port must be an absolute path."),
                 )
-            self._settings.set(["connection", "port"], value)
+            self._settings.set(["connection", "port"], port)
             self._settings.save(force=True, trigger_event=True)
-            return flask.jsonify(status="ok", value=value)
+            return flask.jsonify(status="ok", value=port)
 
         if action == "useDetectedPort":
             # Switch to a port Klipper actually creates (the modern
@@ -977,7 +1153,10 @@ class KlipperPlugin(
                 )
             old_port = self._settings.get(["connection", "port"])
             ports_path = self._additional_ports_path()
-            additional_ports = self._settings.global_get(ports_path) or []
+            additional_ports = [
+                SetupWizard.absolute_serial_port(entry) or entry
+                for entry in (self._settings.global_get(ports_path) or [])
+            ]
             self._settings.set(["connection", "port"], port)
             self._settings.global_set(
                 ports_path,
@@ -985,6 +1164,24 @@ class KlipperPlugin(
             )
             self._settings.save(force=True, trigger_event=True)
             return flask.jsonify(status="ok", value=port)
+
+        if action == "useDetectedConfigPath":
+            # Point OctoKlipper at Klipper's own config directory (KIAUH's
+            # ~/printer_data/config) and move the base config along with it.
+            config_path = SetupWizard.validate_detected_config_path(
+                data.get("value"), self._config_path_candidates()
+            )
+            if not config_path:
+                return flask.jsonify(
+                    status="error",
+                    message=gettext("The detected config directory is not available."),
+                )
+            baseconfig = os.path.join(config_path, "printer.cfg")
+            self._settings.set(["configuration", "config_path"], config_path)
+            if os.path.isfile(baseconfig):
+                self._settings.set(["configuration", "baseconfig"], baseconfig)
+            self._settings.save(force=True, trigger_event=True)
+            return flask.jsonify(status="ok", value=config_path)
 
         return flask.jsonify(
             status="error", message=gettext("Unknown setup wizard action.")
@@ -1354,9 +1551,8 @@ class KlipperPlugin(
             )
 
         try:
-            usage = psutil.disk_usage(
-                os.path.expanduser(self._settings.get(["configuration", "config_path"]))
-            )
+            config_path = self._resolve_config_path()
+            usage = psutil.disk_usage(config_path)
         except Exception as e:
             self._octoklipper_logger.exception("Could not read disk usage")
             return flask.jsonify(
@@ -1364,7 +1560,13 @@ class KlipperPlugin(
                 error=dict(message="Could not read disk usage", exception=e),
             )
 
-        data = dict(files=files, free=usage.free, total=usage.total)
+        data = dict(
+            files=files,
+            free=usage.free,
+            total=usage.total,
+            # Shown in the editor so the user knows which directory it browses.
+            path=config_path,
+        )
         response = dict()
         response["status"] = "success"
         response["data"] = data

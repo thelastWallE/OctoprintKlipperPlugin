@@ -132,8 +132,9 @@ Both require an explicit click. The wizard shows the current value first.
 
 **Use detected port** only appears when the configured port is not usable and
 another Klipper serial port was found on the host. Only paths from the server's
-own candidate list that resolve to an existing file are accepted, so the action
-cannot be used to point OctoPrint at an arbitrary path.
+own candidate list are accepted, so the action cannot be used to point OctoPrint
+at an arbitrary path; a candidate may be a **dangling symlink** (Klipper's
+`klippy.serial` only resolves while Klipper runs).
 
 ### The legacy `/tmp/printer` default
 
@@ -141,12 +142,89 @@ Older Klipper setups created the virtual serial port at `/tmp/printer`. Modern
 installs (with `~/printer_data`) write it to
 `~/printer_data/comms/klippy.serial` instead and never create `/tmp/printer`,
 so the old default can never work there. OctoKlipper therefore upgrades the
-configured port on startup **once that file exists** — but only if the port is
+configured port on startup **once that path exists** — but only if the port is
 still the legacy default; a port the user chose is left alone. The switch is
 logged as:
 
 ```
 Switched the klipper serial port from /tmp/printer to /home/pi/printer_data/comms/klippy.serial.
+```
+
+### `klippy.serial` is a symlink to a pty
+
+Klipper (e.g. installed with KIAUH) writes `klippy.serial` as a **symlink** to a
+pty such as `/dev/pts/0`. That target only exists while Klipper runs, so the
+link is **dangling** whenever Klipper is stopped. `os.path.exists()` returns
+`False` for it, which used to be reported as a missing port and marked the step
+as an error.
+
+The wizard now distinguishes the cases (`SetupWizard.serial_port_state()` /
+`describe_serial_port()`):
+
+| State | Step status | Meaning |
+|---|---|---|
+| registered and resolves | OK | the port can be opened |
+| registered, symlink, target missing | Warning | Klipper is not running; the link is fine |
+| not registered, or path missing | Problem | nothing points at Klipper's port |
+
+`os.path.lexists()` is used wherever "does this port exist" is decided
+(candidates, the startup upgrade, `validate_detected_port`), because a dangling
+symlink is a valid Klipper port. OctoPrint's own port list uses `glob.glob()`,
+which also keeps dangling links.
+
+### The port must be an absolute path — no `~`
+
+OctoPrint passes additional ports straight to `glob.glob()`, which expands
+neither `~` nor environment variables. A port stored as
+`~/printer_data/comms/klippy.serial` therefore **never appears** in OctoPrint's
+port list and can never be opened — the wizard used to report it as missing.
+
+- `connection.port`'s default is now the **expanded** absolute path
+  (`SetupWizard.absolute_serial_port()`).
+- `on_after_startup` normalises existing settings once
+  (`SetupWizard.normalize_serial_ports()`): a `~`/env-var port and every such
+  entry in the additional-ports list is rewritten to its absolute path.
+- The wizard's **Add port** action stores the expanded path, and a port that
+  still needs expansion is reported as a problem with an
+  **Use absolute path** fix.
+- Discovered candidates are always absolute, so **Use detected port** writes a
+  usable path.
+
+### KIAUH installs under another user's home
+
+KIAUH installs Klipper in the home of the user that ran it, which is not
+necessarily the user OctoPrint runs as (e.g. OctoPi runs OctoPrint as `pi` while
+Klipper was installed by `sven`). In that case `~` resolves to the wrong home
+and the configured port looks missing. The wizard therefore also searches
+`MODERN_SERIAL_PORT_PATTERNS` (`/home/*/printer_data/comms/klippy.serial`,
+`/root/printer_data/comms/klippy.serial`) and offers the found port through
+**Use detected port**. Discovered paths are absolute, because OctoPrint's
+`glob.glob()` does not expand `~`.
+
+### Klipper's config directory (KIAUH)
+
+Klipper reads `printer.cfg` from `~/printer_data/config`, while OctoKlipper's
+default is `~/klipper_configs`. On a KIAUH install the two do not match, so a
+config uploaded through OctoKlipper lands where Klipper never looks and Klipper
+reports `Unable to open config file .../printer_data/config/printer.cfg` (or a
+missing `[include]`).
+
+`SetupWizard.find_kiauh_config_dirs()` searches
+`MODERN_CONFIG_DIR_PATTERNS` (`/home/*/printer_data/config`,
+`/root/printer_data/config`). Only directories that actually contain a
+`printer.cfg` are offered, via `_config_path_candidates()`. The wizard's
+**Config directory** step reports a `suggestion` when the config is not usable
+and offers **Use detected config directory**
+(`useDetectedConfigPath`), which writes `configuration/config_path` and, when
+it exists, `configuration/baseconfig` to `<dir>/printer.cfg`.
+
+On startup `preferred_config_path()` switches automatically, but **only when
+the configured base config is missing** — OctoPrint creates the configured
+storage directory itself, so "directory missing" is not a usable signal, and a
+working setup is never touched. The switch is logged as:
+
+```
+Switched the klipper config directory from /home/sven/klipper_configs to /home/sven/printer_data/config.
 ```
 
 ### OctoPrint 2.0 and the additional serial ports
@@ -185,16 +263,77 @@ real current value (1.11 defaults to `disconnect`) rather than `unset`.
 
 ## Optional: Moonraker (experimental)
 
-> **The Moonraker Connector is experimental and unfinished.** It is version
-> 0.1.0 with **no published release**, requires OctoPrint 2.0, and is still under
-> development. OctoKlipper's macros, config editor, Save Variables and log
-> analysis are built around the **serial** connection and are **unverified**
-> against it.
+> **The Moonraker Connector is experimental and unfinished.** Version 0.1.2
+> requires OctoPrint 2.0 and is still under development. It is **not compatible
+> with OctoKlipper**: OctoKlipper takes over the connection dialog the connector
+> needs, so the two **cannot be used together**. OctoKlipper is **not yet designed
+> for it** — use one or the other. Support for the connector will be developed on
+> a later feature branch. The warning names the installed connector
+> version, or the latest release (`MOONRAKER_CONNECTOR_VERSION`) when the connector
+> is not installed, and the step links to the connector's
+> [README](https://github.com/OctoPrint/OctoPrint-MoonrakerConnector#readme), which
+> lists its features (connect, print start & monitoring, file management, macro
+> and webcam access) and the printers it was tested against (Qidi Q1 Pro,
+> Snapmaker U1).
 
 The wizard's Moonraker step is collapsed and de-emphasised, carries a
 non-dismissible warning, and is **never auto-selected**. Detection is read-only:
 the wizard reports whether the plugin is installed and its version, and does not
 write its settings.
+
+### Startup notice
+
+`on_after_startup` looks the connector up once (`_notify_about_moonraker_connector`)
+and stays silent unless it is installed. When it is, OctoKlipper logs the warning
+and shows a one-off notice that states the incompatibility and that support will
+be developed on a later feature branch, with a Documentation link to the
+connector's README. The message is sent to already-connected clients and also
+rendered into `klipper_navbar.jinja2`, so clients that connect after the server
+started still see it. The client shows it **on every page load** (a reload brings
+it back) but only once per load, so a duplicate trigger does not stack popups;
+the wizard keeps the full, always-visible warning.
+
+OctoPrint prefixes every template variable with the plugin identifier
+(`plugin_vars["plugin_" + identifier + "_" + name]` in `octoprint.server.views`),
+so the template must read `plugin_klipper_moonraker_notice` and
+`plugin_klipper_moonraker_notice_version` — reading the bare names renders
+nothing and leaves the notice invisible (`tests/test_navbar_template.py` guards
+this). The popup itself is the plugin's global `showPopUp()` notice, so it shows
+up on any page, not only inside the Setup Wizard dialog.
+
+### Connector responses
+
+OctoPrint fires `octoprint.comm.protocol.gcode.received` / `.sent` in the
+**serial** connector's `MachineCom` only. Other connectors bypass it: the
+Moonraker Connector forwards its gcode log straight to
+`ConnectedPrinter.on_printer_logs`, which lands in the terminal and the state
+monitor but never reaches a plugin hook. A Moonraker connection therefore works
+and its output is visible in OctoPrint's terminal, but OctoKlipper never sees a
+single response line.
+
+`SetupWizard.RESPONSE_CONNECTORS` records this (`serial`), and
+`connector_reads_responses()` / `connector_response_warning()` decide whether a
+connector delivers responses. The wizard state carries
+`connection.responses_available`, so the **Connect & verify** step is skipped
+with an explanatory text for any connector that does not deliver responses.
+When the plugin connects through such a connector (`_notify_about_connector_responses`,
+called from the `Connected` event) it logs the limitation and shows a one-off
+notice naming the affected features (macro responses, probe and SAVE_CONFIG
+messages, PID tuning) and the planned feature branch.
+
+The `Connected` handler no longer assumes a serial payload: only the serial
+connector reports `baudrate`, while Moonraker reports `host`/`port` instead.
+
+Detection uses the plugin **identifier** `moonraker_connector`, which is the
+entry point name `OctoPrint-MoonrakerConnector` registers itself under and
+therefore the only key `get_plugin_info()` accepts. The **connector** name is a
+different string, `moonraker`: it is what the connector class declares and what
+OctoPrint stores in `printerConnection.preferred.connector`. Passing the
+connector name to `get_plugin_info()` returns `None`, which the wizard would
+otherwise report as "not installed".
+
+A plugin that has just been installed is only loaded (and therefore detectable)
+after OctoPrint has been restarted.
 
 If the Moonraker connector is selected, **step 8 is skipped** — `status` is a
 Klipper serial command the Moonraker connector does not speak. The step instead

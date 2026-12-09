@@ -199,7 +199,7 @@ class TestCheckRequiredSections:
 class TestCheckSerialPort:
     def test_registered_and_present_is_ok(self):
         result = SetupWizard.check_serial_port(
-            "/tmp/printer", ["/tmp/printer"], port_exists=True
+            "/tmp/printer", ["/tmp/printer"], port_state=True
         )
         assert result["ok"] is True
         assert result["registered"] is True
@@ -207,14 +207,14 @@ class TestCheckSerialPort:
 
     def test_not_registered_is_not_ok(self):
         result = SetupWizard.check_serial_port(
-            "/tmp/printer", [], port_exists=True
+            "/tmp/printer", [], port_state=True
         )
         assert result["ok"] is False
         assert result["registered"] is False
 
     def test_registered_but_missing_file_is_not_ok(self):
         result = SetupWizard.check_serial_port(
-            "/tmp/printer", ["/tmp/printer"], port_exists=False
+            "/tmp/printer", ["/tmp/printer"], port_state=False
         )
         assert result["ok"] is False
         assert result["port_exists"] is False
@@ -223,7 +223,7 @@ class TestCheckSerialPort:
         result = SetupWizard.check_serial_port(
             "/tmp/printer",
             [],
-            port_exists=False,
+            port_state=False,
             candidates=["~/printer_data/comms/klippy.serial"],
         )
         assert result["suggestion"] == "~/printer_data/comms/klippy.serial"
@@ -232,14 +232,205 @@ class TestCheckSerialPort:
         result = SetupWizard.check_serial_port(
             "~/printer_data/comms/klippy.serial",
             ["~/printer_data/comms/klippy.serial"],
-            port_exists=True,
+            port_state=True,
             candidates=["~/printer_data/comms/klippy.serial"],
         )
         assert result["suggestion"] is None
 
     def test_echoes_the_port(self):
-        result = SetupWizard.check_serial_port("/tmp/printer", [], port_exists=False)
+        result = SetupWizard.check_serial_port("/tmp/printer", [], port_state=False)
         assert result["port"] == "/tmp/printer"
+
+    def test_registered_dangling_symlink_is_a_warning_not_an_error(self):
+        """Klipper points klippy.serial at a pty that only exists while it runs."""
+        state = SetupWizard.describe_serial_port(
+            "/home/sven/printer_data/comms/klippy.serial",
+            exists=False,
+            is_symlink=True,
+            target="/dev/pts/0",
+        )
+        result = SetupWizard.check_serial_port(
+            "/home/sven/printer_data/comms/klippy.serial",
+            ["/home/sven/printer_data/comms/klippy.serial"],
+            state,
+        )
+        assert result["status"] == "warning"
+        assert result["ok"] is False
+        assert result["dangling"] is True
+        assert result["target"] == "/dev/pts/0"
+
+    def test_registered_existing_port_is_ok_status(self):
+        result = SetupWizard.check_serial_port(
+            "/tmp/printer", ["/tmp/printer"], port_state=True
+        )
+        assert result["status"] == "ok"
+
+    def test_unregistered_port_is_an_error_status(self):
+        result = SetupWizard.check_serial_port("/tmp/printer", [], port_state=True)
+        assert result["status"] == "error"
+
+    def test_missing_path_without_symlink_is_an_error_status(self):
+        state = SetupWizard.describe_serial_port("/tmp/printer", exists=False)
+        result = SetupWizard.check_serial_port("/tmp/printer", ["/tmp/printer"], state)
+        assert result["status"] == "error"
+        assert result["dangling"] is False
+
+
+class TestDescribeSerialPort:
+    def test_regular_file(self):
+        state = SetupWizard.describe_serial_port("/dev/ttyUSB0", exists=True)
+        assert state["exists"] is True
+        assert state["is_symlink"] is False
+        assert state["dangling"] is False
+        assert state["is_pty"] is False
+        assert state["target"] is None
+
+    def test_symlink_to_a_running_pty(self):
+        state = SetupWizard.describe_serial_port(
+            "~/printer_data/comms/klippy.serial",
+            exists=True,
+            is_symlink=True,
+            target="/dev/pts/0",
+        )
+        assert state["dangling"] is False
+        assert state["is_pty"] is True
+        assert state["target"] == "/dev/pts/0"
+
+    def test_dangling_symlink_to_a_pty(self):
+        state = SetupWizard.describe_serial_port(
+            "~/printer_data/comms/klippy.serial",
+            exists=False,
+            is_symlink=True,
+            target="/dev/pts/0",
+        )
+        assert state["dangling"] is True
+        assert state["is_pty"] is True
+
+    def test_symlink_to_something_other_than_a_pty(self):
+        state = SetupWizard.describe_serial_port(
+            "/tmp/printer", exists=True, is_symlink=True, target="/dev/ttyACM0"
+        )
+        assert state["is_pty"] is False
+
+
+class TestFindModernSerialPorts:
+    def test_finds_kiauh_installs_in_other_homes(self):
+        found = SetupWizard.find_modern_serial_ports(
+            patterns=["/home/*/printer_data/comms/klippy.serial"],
+            globber=lambda pattern: ["/home/sven/printer_data/comms/klippy.serial"],
+        )
+        assert found == ["/home/sven/printer_data/comms/klippy.serial"]
+
+    def test_dedupes_and_sorts(self):
+        found = SetupWizard.find_modern_serial_ports(
+            patterns=["/home/*/printer_data/comms/klippy.serial"],
+            globber=lambda pattern: [
+                "/home/zoe/printer_data/comms/klippy.serial",
+                "/home/ada/printer_data/comms/klippy.serial",
+                "/home/ada/printer_data/comms/klippy.serial",
+            ],
+        )
+        assert found == [
+            "/home/ada/printer_data/comms/klippy.serial",
+            "/home/zoe/printer_data/comms/klippy.serial",
+        ]
+
+    def test_ignores_empty_matches(self):
+        found = SetupWizard.find_modern_serial_ports(
+            patterns=["/home/*/printer_data/comms/klippy.serial"],
+            globber=lambda pattern: [],
+        )
+        assert found == []
+
+
+class TestValidateDetectedPortSymlink:
+    def test_accepts_a_dangling_symlink_candidate(self, monkeypatch):
+        """Klipper's klippy.serial only resolves while Klipper is running."""
+        port = os.path.abspath(
+            os.path.join("home", "sven", "printer_data", "comms", "klippy.serial")
+        )
+        monkeypatch.setattr(SetupWizard.os.path, "lexists", lambda path: True)
+
+        assert SetupWizard.validate_detected_port(port, [port]) == port
+
+
+class TestAbsoluteSerialPort:
+    """OctoPrint feeds additional ports to glob.glob(), which never expands ~."""
+
+    def test_expands_a_tilde_path(self):
+        expanded = SetupWizard.absolute_serial_port(
+            "~/printer_data/comms/klippy.serial"
+        )
+        assert expanded == os.path.expanduser("~/printer_data/comms/klippy.serial")
+        assert "~" not in expanded
+        assert os.path.isabs(expanded)
+
+    def test_keeps_an_absolute_path(self):
+        assert SetupWizard.absolute_serial_port("/tmp/printer") == "/tmp/printer"
+
+    def test_rejects_empty_and_relative_paths(self):
+        assert SetupWizard.absolute_serial_port("") is None
+        assert SetupWizard.absolute_serial_port(None) is None
+        assert SetupWizard.absolute_serial_port("klippy.serial") is None
+
+    def test_expands_environment_variables(self, monkeypatch, tmp_path):
+        monkeypatch.setenv("KLIPPER_COMMS", str(tmp_path))
+        expanded = SetupWizard.absolute_serial_port(
+            os.path.join("$KLIPPER_COMMS", "klippy.serial")
+        )
+        assert expanded == os.path.join(str(tmp_path), "klippy.serial")
+        assert "$" not in expanded
+
+
+class TestNormalizeSerialPorts:
+    def test_expands_the_port_and_the_list(self):
+        port, ports, changed = SetupWizard.normalize_serial_ports(
+            "~/printer_data/comms/klippy.serial",
+            ["~/printer_data/comms/klippy.serial", "/dev/ttyACM0"],
+        )
+
+        expanded = os.path.expanduser("~/printer_data/comms/klippy.serial")
+        assert port == expanded
+        assert ports == [expanded, "/dev/ttyACM0"]
+        assert changed is True
+
+    def test_reports_no_change_for_absolute_paths(self):
+        port, ports, changed = SetupWizard.normalize_serial_ports(
+            "/tmp/printer", ["/tmp/printer"]
+        )
+        assert port == "/tmp/printer"
+        assert ports == ["/tmp/printer"]
+        assert changed is False
+
+    def test_dedupes_after_expansion(self):
+        port, ports, _changed = SetupWizard.normalize_serial_ports(
+            "~/printer_data/comms/klippy.serial",
+            [
+                "~/printer_data/comms/klippy.serial",
+                os.path.expanduser("~/printer_data/comms/klippy.serial"),
+            ],
+        )
+        assert ports == [os.path.expanduser("~/printer_data/comms/klippy.serial")]
+        assert port == ports[0]
+
+
+class TestCheckSerialPortTilde:
+    def test_a_tilde_port_is_a_problem_even_if_registered(self):
+        result = SetupWizard.check_serial_port(
+            "~/printer_data/comms/klippy.serial",
+            ["~/printer_data/comms/klippy.serial"],
+            port_state=False,
+            candidates=["/home/sven/printer_data/comms/klippy.serial"],
+        )
+        assert result["needs_expansion"] is True
+        assert result["status"] == "error"
+        assert result["suggestion"] == "/home/sven/printer_data/comms/klippy.serial"
+
+    def test_an_absolute_port_does_not_need_expansion(self):
+        result = SetupWizard.check_serial_port(
+            "/tmp/printer", ["/tmp/printer"], port_state=True
+        )
+        assert result["needs_expansion"] is False
 
 
 class TestCheckErrorHandling:
@@ -462,6 +653,13 @@ class TestCheckKlipperHost:
         assert result["service_state"] == "running"
 
 
+class _AttributePluginInfo:
+    """Attribute-based PluginInfo, like OctoPrint 2.0's (no dict access)."""
+
+    def __init__(self, version):
+        self.version = version
+
+
 class TestCheckMoonraker:
     def test_not_installed(self):
         result = SetupWizard.check_moonraker(None)
@@ -473,6 +671,15 @@ class TestCheckMoonraker:
         assert result["installed"] is True
         assert result["version"] == "0.1.0"
 
+    def test_installed_reports_version_of_attribute_plugin_info(self):
+        result = SetupWizard.check_moonraker(_AttributePluginInfo("0.1.1"))
+        assert result["installed"] is True
+        assert result["version"] == "0.1.1"
+
+    def test_reports_the_connector_name_the_connector_plugin_registers(self):
+        """The connector name is not the plugin identifier; see the constants."""
+        assert SetupWizard.check_moonraker(None)["connector"] == "moonraker"
+
     def test_always_flagged_experimental(self):
         assert SetupWizard.check_moonraker(None)["experimental"] is True
         assert SetupWizard.check_moonraker({"version": "0.1.0"})["experimental"] is True
@@ -481,8 +688,178 @@ class TestCheckMoonraker:
         assert SetupWizard.check_moonraker(None)["warning"]
         assert SetupWizard.check_moonraker({"version": "0.1.0"})["warning"]
 
+    def test_warning_shows_the_installed_version(self):
+        result = SetupWizard.check_moonraker(_AttributePluginInfo("0.1.2"))
+        assert "0.1.2" in result["warning"]
+
+    def test_warning_shows_the_current_version_when_not_installed(self):
+        warning = SetupWizard.check_moonraker(None)["warning"]
+        assert SetupWizard.MOONRAKER_CONNECTOR_VERSION in warning
+
+    def test_warning_says_octoklipper_is_not_designed_for_it(self):
+        warning = SetupWizard.check_moonraker(None)["warning"]
+        assert "OctoKlipper is not yet designed for it" in warning
+
+    def test_warning_says_the_connector_is_incompatible_with_octoklipper(self):
+        """The connector's README declares it incompatible; see docs."""
+        warning = SetupWizard.check_moonraker(None)["warning"]
+        assert "not compatible with OctoKlipper" in warning
+
     def test_default_port_is_7125(self):
         assert SetupWizard.check_moonraker(None)["port"] == 7125
+
+
+class TestMoonrakerStartupNotice:
+    def test_no_notice_without_the_connector(self):
+        assert SetupWizard.moonraker_startup_notice(None) is None
+
+    def test_notice_names_the_installed_version(self):
+        notice = SetupWizard.moonraker_startup_notice({"version": "0.1.2"})
+        assert "0.1.2" in notice
+
+    def test_notice_states_the_incompatibility(self):
+        notice = SetupWizard.moonraker_startup_notice({"version": "0.1.2"})
+        assert "cannot be used together" in notice
+
+    def test_notice_states_the_planned_feature_branch(self):
+        notice = SetupWizard.moonraker_startup_notice({"version": "0.1.2"})
+        assert "feature branch" in notice
+
+
+class TestConnectorResponses:
+    def test_serial_connector_delivers_responses(self):
+        assert SetupWizard.connector_reads_responses("serial") is True
+        assert SetupWizard.connector_response_warning("serial") is None
+
+    def test_unconfigured_connector_counts_as_serial(self):
+        assert SetupWizard.connector_reads_responses(None) is True
+        assert SetupWizard.connector_response_warning(None) is None
+
+    def test_other_connectors_do_not_deliver_responses(self):
+        assert SetupWizard.connector_reads_responses("moonraker") is False
+
+    def test_warning_names_the_connector_and_the_planned_branch(self):
+        warning = SetupWizard.connector_response_warning("moonraker")
+        assert "moonraker" in warning
+        assert "feature branch" in warning
+
+
+class TestCheckConfigDir:
+    def test_existing_dir_and_file_is_ok(self):
+        result = SetupWizard.check_config_dir(
+            "/home/sven/printer_data/config",
+            "/home/sven/printer_data/config/printer.cfg",
+            config_path_exists=True,
+            baseconfig_exists=True,
+            candidates=["/home/sven/printer_data/config"],
+        )
+        assert result["ok"] is True
+        assert result["status"] == "ok"
+        assert result["suggestion"] is None
+
+    def test_suggests_a_detected_kiauh_dir(self):
+        result = SetupWizard.check_config_dir(
+            "/home/sven/klipper_configs",
+            "/home/sven/printer.cfg",
+            config_path_exists=True,
+            baseconfig_exists=False,
+            candidates=["/home/sven/printer_data/config"],
+        )
+        assert result["ok"] is False
+        assert result["status"] == "error"
+        assert result["suggestion"] == "/home/sven/printer_data/config"
+
+    def test_no_suggestion_for_the_current_dir(self):
+        result = SetupWizard.check_config_dir(
+            "/home/sven/printer_data/config",
+            "/home/sven/printer_data/config/printer.cfg",
+            config_path_exists=False,
+            baseconfig_exists=False,
+            candidates=["/home/sven/printer_data/config"],
+        )
+        assert result["suggestion"] is None
+
+
+class TestFindKiauhConfigDirs:
+    def test_finds_printer_data_config_dirs(self):
+        found = SetupWizard.find_kiauh_config_dirs(
+            patterns=["/home/*/printer_data/config"],
+            globber=lambda pattern: ["/home/sven/printer_data/config"],
+            isdir=lambda path: True,
+        )
+        assert found == ["/home/sven/printer_data/config"]
+
+    def test_ignores_paths_that_are_not_directories(self):
+        found = SetupWizard.find_kiauh_config_dirs(
+            patterns=["/home/*/printer_data/config"],
+            globber=lambda pattern: ["/home/sven/printer_data/config"],
+            isdir=lambda path: False,
+        )
+        assert found == []
+
+    def test_dedupes_and_sorts(self):
+        found = SetupWizard.find_kiauh_config_dirs(
+            patterns=["/home/*/printer_data/config"],
+            globber=lambda pattern: [
+                "/home/zoe/printer_data/config",
+                "/home/ada/printer_data/config",
+                "/home/ada/printer_data/config",
+            ],
+            isdir=lambda path: True,
+        )
+        assert found == [
+            "/home/ada/printer_data/config",
+            "/home/zoe/printer_data/config",
+        ]
+
+
+class TestValidateDetectedConfigPath:
+    def test_accepts_a_candidate_directory(self, tmp_path):
+        path = str(tmp_path)
+        assert SetupWizard.validate_detected_config_path(path, [path]) == path
+
+    def test_rejects_a_path_that_is_not_a_candidate(self, tmp_path):
+        assert SetupWizard.validate_detected_config_path(str(tmp_path), []) is None
+
+    def test_rejects_a_missing_directory(self, tmp_path):
+        path = str(tmp_path / "missing")
+        assert SetupWizard.validate_detected_config_path(path, [path]) is None
+
+    def test_rejects_empty_values(self):
+        assert SetupWizard.validate_detected_config_path("", [""]) is None
+        assert SetupWizard.validate_detected_config_path(None, None) is None
+
+
+class TestPreferredConfigPath:
+    def test_switches_when_the_baseconfig_is_missing(self):
+        assert (
+            SetupWizard.preferred_config_path(
+                "/home/sven/klipper_configs",
+                baseconfig_exists=False,
+                candidates=["/home/sven/printer_data/config"],
+            )
+            == "/home/sven/printer_data/config"
+        )
+
+    def test_keeps_a_working_baseconfig(self):
+        assert (
+            SetupWizard.preferred_config_path(
+                "/home/sven/klipper_configs",
+                baseconfig_exists=True,
+                candidates=["/home/sven/printer_data/config"],
+            )
+            is None
+        )
+
+    def test_does_nothing_without_a_candidate(self):
+        assert (
+            SetupWizard.preferred_config_path(
+                "/home/sven/klipper_configs",
+                baseconfig_exists=False,
+                candidates=[],
+            )
+            is None
+        )
 
 
 class TestResolvePath:

@@ -475,8 +475,15 @@ $(function () {
     // Send a macro's gcode to the printer. When the printer is not connected,
     // sending would fail silently, so instead log the commands and show a hint
     // — this lets the macro feature be tested without a connected printer.
-    self._sendGcode = function (gcodeLines, macroName) {
-      self.logMessage(null, null, gettext("Execute Macro: ") + macroName);
+    //
+    // `parameters` are the NAME=value pairs collected in the dialog; they are
+    // appended to the log line so the tab shows what was actually sent.
+    self._sendGcode = function (gcodeLines, macroName, parameters) {
+      var invocation = macroName;
+      if (parameters && parameters.length) {
+        invocation += " " + parameters.join(" ");
+      }
+      self.logMessage(null, null, gettext("Execute Macro: ") + invocation);
       if (!self.connectionState.isOperational()) {
         _.each(gcodeLines, function (line) {
           self.logMessage(null, null, line);
@@ -560,8 +567,21 @@ $(function () {
     // Tooltip for a parsed macro button: the macro's description when set,
     // otherwise a preview of its gcode body.
     self.macroTooltip = function (macro) {
-      if (macro && macro.description) return macro.description;
-      return macro ? macro.gcodePreview : "";
+      if (!macro) return "";
+      var text = macro.description || macro.gcodePreview || "";
+      if (macro.has_params) {
+        var defaults = macro.klipper_param_defaults || {};
+        var described = _.map(macro.klipper_params || [], function (name) {
+          return defaults[name] !== undefined ? name + "=" + defaults[name] : name;
+        });
+        var paramsText = described.length
+          ? described.join(", ")
+          : gettext("asks for values when run");
+        text =
+          (text ? text + "\n\n" : "") +
+          _.sprintf(gettext("Parameters: %(params)s"), { params: paramsText });
+      }
+      return text;
     };
 
     self.loadKlipperMacros = function () {
@@ -607,6 +627,9 @@ $(function () {
                 description: m.description || "",
                 has_params: m.has_params,
                 klipper_params: m.klipper_params || [],
+                klipper_param_defaults: m.klipper_param_defaults || {},
+                klipper_param_types: m.klipper_param_types || {},
+                param_placeholders: m.param_placeholders || [],
                 source: m.source,
                 // Display info for the settings tab: the file the macro was
                 // parsed from (relative to the config dir when possible) and a
@@ -644,6 +667,9 @@ $(function () {
                 description: m.description || "",
                 has_params: m.has_params,
                 klipper_params: m.klipper_params || [],
+                klipper_param_defaults: m.klipper_param_defaults || {},
+                klipper_param_types: m.klipper_param_types || {},
+                param_placeholders: m.param_placeholders || [],
                 source: m.source,
                 sourceName: self._sourceDisplayName(m.source),
                 gcodePreview: self._gcodePreview(m.gcode),
@@ -968,6 +994,33 @@ $(function () {
       self._applyMacrosSidebarVisibility();
       self._applyParsedMacrosSidebarVisibility();
       self._installSidebarPanelGears();
+      self._showMoonrakerNotice();
+    };
+
+    // The backend checks for the Moonraker Connector at startup and renders
+    // the note into the navbar template, so this also reaches clients that
+    // connect after the server started. Shown on every page load — a reload
+    // must bring it back — but only once per load, so a second trigger (e.g.
+    // the startup message arriving right after the page) does not stack
+    // popups. The Setup Wizard keeps the full warning.
+    self._showMoonrakerNotice = function () {
+      var element = $("#klipper-moonraker-notice");
+      if (!element.length) return;
+      if (self._moonrakerNoticeShown) return;
+      self._moonrakerNoticeShown = true;
+
+      var docs =
+        ' <a href="https://github.com/OctoPrint/OctoPrint-MoonrakerConnector#readme"' +
+        ' target="_blank" rel="noopener">' +
+        gettext("Documentation") +
+        "</a>";
+
+      self.showPopUp(
+        "notice",
+        gettext("Moonraker Connector"),
+        _.escape(element.attr("data-notice")) + docs,
+        false,
+      );
     };
 
     // OctoPrint renders the sidebar panel heading itself (from the template
@@ -1060,6 +1113,21 @@ $(function () {
         switch (data.type) {
           case "PopUp":
             self.showPopUp(data.subtype, data.title, data.payload, hide);
+            break;
+          case "ConnectorWarning":
+            // Built here rather than in the backend: connection events fire
+            // outside a request, where gettext only returns English.
+            self.showPopUp(
+              "notice",
+              gettext("Printer responses unavailable"),
+              _.sprintf(
+                gettext(
+                  "OctoKlipper cannot read printer responses over the %(connector)s connector: OctoPrint only passes them through its gcode protocol hooks for the serial connector. Features that rely on console output (macro responses, probe and SAVE_CONFIG messages, PID tuning) will not work. Support is planned for a later feature branch.",
+                ),
+                { connector: data.connector },
+              ),
+              false,
+            );
             break;
           case "reload":
             break;
@@ -1289,7 +1357,11 @@ $(function () {
         self.showPopUp(type, "Error: ", message);
       }
 
-      self.plainLogLines.push(timestamp + " " + type + ": " + message);
+      // The copied log keeps the message readable: a message without a type
+      // (the common case, e.g. macro invocations) gets no "null:" prefix.
+      self.plainLogLines.push(
+        timestamp + (type ? " " + type + ":" : "") + " " + message,
+      );
       if (self.plainLogLines().length > 200) {
         self.plainLogLines.shift();
       }

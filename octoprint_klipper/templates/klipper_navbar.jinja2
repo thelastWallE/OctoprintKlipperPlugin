@@ -1,3 +1,8 @@
+{% if plugin_klipper_moonraker_notice %}
+<div id="klipper-moonraker-notice" class="hidden"
+     data-notice="{{ plugin_klipper_moonraker_notice }}"
+     data-version="{{ plugin_klipper_moonraker_notice_version or '' }}"></div>
+{% endif %}
 <!-- ko if: settings.settings.plugins.klipper.configuration.shortStatus_navbar -->
   <a data-bind="attr: { title: shortStatus_navbar_hover }, click: navbarClicked, css: { KlipperShortStatusWarning: shortStatus_type()=='warning', KlipperShortStatusError: shortStatus_type()=='error' }, style: { color: shortStatus_type()=='warning' || shortStatus_type()=='error' ? 'black' : '' }">
     <span data-bind="text: shortStatus_navbar"></span>

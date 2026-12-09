@@ -536,6 +536,21 @@ div#klipper_editor div.config-files {
   position: relative;
 }
 
+/* Directory the editor is browsing (absolute path from the listing API). */
+#config_files .klipper-config-files .klipper-config-path {
+  margin: 0 0 6px;
+  padding: 2px 4px;
+  font-size: 11px;
+  color: #666;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#config_files .klipper-config-files .klipper-config-path i {
+  margin-right: 4px;
+}
+
 #config_files .klipper-config-files .entry .title {
   text-overflow: ellipsis;
   word-break: break-all;
@@ -851,6 +866,12 @@ div.settings_plugin_klipper div#macros label.control-label {
 
 .klipper-macros {
   margin: 2px 0 2px;
+}
+
+/* Marker on a macro button that opens the parameter dialog. */
+.klipper-macro-params-marker {
+  margin-right: 4px;
+  opacity: 0.7;
 }
 
 .klipper-macros + .klipper-macros {

@@ -94,6 +94,16 @@ $(function () {
     self.acceptedFiletypes = [".cfg", ".config"];
 
     self.currentPath = ko.observable("");
+    // Absolute config directory (from the listing response) and the full path
+    // of the folder currently shown in the editor.
+    self.configRootPath = ko.observable("");
+    self.displayPath = ko.pureComputed(function () {
+      var root = self.configRootPath();
+      var sub = self.currentPath();
+      if (!root) return sub;
+      if (!sub) return root;
+      return root.replace(/[\\/]+$/, "") + "/" + sub;
+    });
     self.uploadProgressText = ko.observable();
     self.uploadProgressPercentage = ko.observable();
 
@@ -359,6 +369,10 @@ $(function () {
     self.fromResponse = function (response, options) {
       var focus = options.focus || undefined;
       var switchToPath = options.switchToPath || undefined;
+
+      // The absolute directory the listing belongs to; shown in the editor so
+      // the user knows where the files actually live.
+      self.configRootPath((response.data && response.data.path) || "");
 
       //for (index in response.data.files) {
       //response.data.files[index].size = "(" + (parseInt(response.data.files[index].bytes) / 1024).toFixed(2) + " KB)";
@@ -935,7 +949,7 @@ $(function () {
       var button = self.uploadButton;
       var url = OctoPrint.getBlueprintUrl("klipper") + self.klipperViewModel.storageLocation;
 
-      if (button === undefined) return;
+      if (!button || !button.length) return;
 
       button.fileupload({
         url: url,
@@ -947,6 +961,9 @@ $(function () {
         always: self._handleUploadAlways,
         progressall: self._handleUploadProgress,
       });
+      // The widget is kept on the input; only its state changes. Never remove
+      // the input from the DOM, or the widget goes with it.
+      button.fileupload(enable ? "enable" : "disable");
     };
 
     self._setProgressBar = function (percentage, text, active) {
@@ -963,6 +980,10 @@ $(function () {
     };
 
     self._handleUploadAdd = function (e, data) {
+      // Ignore a second pick while one upload is still running; the widget
+      // stays in the DOM, so the input is still clickable.
+      if (self.uploadingFile()) return;
+
       var file = data.files[0];
       var path = self.currentPath();
 
@@ -1019,7 +1040,6 @@ $(function () {
               self.uploadExistsDialog.modal("show");
             } else {
               data.formData = formData;
-              self.uploadingFile(true);
               data.submit();
             }
           });
@@ -1031,6 +1051,9 @@ $(function () {
 
     self._handleUploadStart = function (e, data) {
       self.ignoreUpdatedFilesEvent = true;
+      // Set here rather than in _handleUploadAdd: every submit path goes
+      // through this callback, including overwrite/rename.
+      self.uploadingFile(true);
       return true;
     };
 
@@ -1077,6 +1100,7 @@ $(function () {
 
     self._handleUploadAlways = function (e, data) {
       self.ignoreUpdatedFilesEvent = false;
+      self.uploadingFile(false);
     };
 
     self._handleUploadProgress = function (e, data) {

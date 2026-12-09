@@ -231,7 +231,11 @@
                 data-bind="foreach: macros, visible: !name || !$root.klipperMacroGroupCollapsed(name, 'tab')">
                 <!-- ko if: tab -->
                 <button class="btn btn-block btn-small klipper-truncate"
-                  data-bind="text: name, class: buttonStyle, attr: { title: $root.macroTooltip($data), style: $root.buttonColor($data) }, click: $root.executeKlipperMacro">
+                  data-bind="class: buttonStyle, attr: { title: $root.macroTooltip($data), style: $root.buttonColor($data) }, click: $root.executeKlipperMacro">
+                  <!-- ko if: has_params -->
+                  <i class="fas fa-sliders-h klipper-macro-params-marker" aria-hidden="true"></i>
+                  <!-- /ko -->
+                  <span data-bind="text: name"></span>
                 </button>
                 <!-- /ko -->
               </div>
@@ -242,7 +246,11 @@
               data-bind="foreach: macros, visible: !name || !$root.klipperMacroGroupCollapsed(name, 'tab')">
               <!-- ko if: tab -->
               <button class="btn btn-block btn-small klipper-truncate"
-                data-bind="text: name, class: buttonStyle, attr: { title: $root.macroTooltip($data), style: $root.buttonColor($data) }, click: $root.executeKlipperMacro">
+                data-bind="class: buttonStyle, attr: { title: $root.macroTooltip($data), style: $root.buttonColor($data) }, click: $root.executeKlipperMacro">
+                <!-- ko if: has_params -->
+                <i class="fas fa-sliders-h klipper-macro-params-marker" aria-hidden="true"></i>
+                <!-- /ko -->
+                <span data-bind="text: name"></span>
               </button>
               <!-- /ko -->
             </div>

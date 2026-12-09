@@ -10,6 +10,7 @@ The wizard is a diagnostic + guided-fix tool: it never rewrites printer.cfg.
 
 from __future__ import absolute_import, division, print_function, unicode_literals
 
+import glob
 import os
 import re
 
@@ -111,26 +112,129 @@ _SEVERITY_ORDER = {"error": 0, "warning": 1, "info": 2}
 MODERN_SERIAL_PORT = "~/printer_data/comms/klippy.serial"
 LEGACY_SERIAL_PORT = "/tmp/printer"
 
+# KIAUH installs Klipper under the home directory of the user that ran it. That
+# is not necessarily the user OctoPrint runs as (e.g. OctoPi's "pi" vs. the
+# user that installed Klipper), so ~ can point at the wrong home. Klipper writes
+# klippy.serial as a symlink to /dev/pts/N, which only resolves while Klipper
+# runs, so these matches are allowed to be dangling.
+MODERN_SERIAL_PORT_PATTERNS = (
+    "/home/*/printer_data/comms/klippy.serial",
+    "/root/printer_data/comms/klippy.serial",
+)
+
+# KIAUH's Klipper reads printer.cfg from ~/printer_data/config. OctoKlipper's
+# own default (~/klipper_configs) does not match that layout, so a KIAUH install
+# uploads configs to a directory Klipper never reads.
+MODERN_CONFIG_DIR = "~/printer_data/config"
+MODERN_CONFIG_DIR_PATTERNS = (
+    "/home/*/printer_data/config",
+    "/root/printer_data/config",
+)
+
 # Klipper wants "cancel" here: it keeps the connection alive when a print is
 # cancelled, which is what OctoPrint expects.
 EXPECTED_ERROR_HANDLING = "cancel"
 
 # The Moonraker Connector is experimental. See docs/setup-wizard.md.
-MOONRAKER_CONNECTOR_ID = "moonraker"
+#
+# Two different names are involved and mixing them up makes detection fail
+# silently (the plugin is reported as not installed):
+#  * the plugin identifier is the entry point name OctoPrint registers the
+#    plugin under, which is the key for get_plugin_info();
+#  * the connector name is what the connector class and its connection_options
+#    template declare, which is the value of printerConnection.preferred.connector
+#    and connection_state.connector.
+MOONRAKER_CONNECTOR_ID = "moonraker_connector"
+MOONRAKER_CONNECTOR_NAME = "moonraker"
 MOONRAKER_DEFAULT_PORT = 7125
-def moonraker_warning():
+
+# Connectors whose printer responses reach OctoPrint's gcode protocol hooks.
+# OctoPrint fires those hooks in the serial connector's MachineCom only; other
+# connectors (e.g. the Moonraker Connector) pass their gcode log straight to the
+# terminal, so OctoKlipper never sees a single response line with them.
+RESPONSE_CONNECTORS = ("serial",)
+
+# Latest release of the connector (github.com/OctoPrint/
+# OctoPrint-MoonrakerConnector). Only used in the warning when the connector is
+# not installed; an installed one reports its own version. Bump deliberately.
+MOONRAKER_CONNECTOR_VERSION = "0.1.2"
+
+
+def moonraker_warning(version=None):
     """The experimental-Moonraker warning, translated for the active locale.
 
     Built per call so babel extracts the literal and the lookup uses the
-    request's locale.
+    request's locale. The version is a format parameter, so a new connector
+    release does not invalidate the translations.
     """
     return gettext(
-        "The Moonraker Connector is experimental and unfinished. It is version "
-        "0.1.0 with no published release, requires OctoPrint 2.0, and is still "
-        "under development. OctoKlipper's macros, config editor, Save Variables "
-        "and log analysis are built around the serial connection and are "
-        "unverified against it."
-    )
+        "The Moonraker Connector is experimental and unfinished. Version "
+        "%(version)s requires OctoPrint 2.0 and is still under development. It "
+        "is not compatible with OctoKlipper: OctoKlipper takes over the "
+        "connection dialog the connector needs, so the two cannot be used "
+        "together. OctoKlipper is not yet designed for it — use one or the "
+        "other. Support for the connector will be developed on a later feature "
+        "branch."
+    ) % {"version": version or MOONRAKER_CONNECTOR_VERSION}
+
+
+def moonraker_version(plugin_info):
+    """The connector's version from OctoPrint's plugin info, or ``None``.
+
+    OctoPrint 2.0's ``PluginInfo`` exposes attributes; 1.11's (and plain mocks
+    in tests) is a dict.
+    """
+    if not plugin_info:
+        return None
+    version = getattr(plugin_info, "version", None)
+    if version is None and isinstance(plugin_info, dict):
+        version = plugin_info.get("version")
+    return version
+
+
+def moonraker_startup_notice(plugin_info):
+    """The one-off note shown when the Moonraker Connector is installed.
+
+    ``None`` when the connector is not installed, so startup stays silent for
+    everybody else. Kept apart from :func:`moonraker_warning` so the wizard's
+    always-visible warning and the startup popup can differ.
+    """
+    info = check_moonraker(plugin_info)
+    if not info["installed"]:
+        return None
+    return gettext(
+        "The Moonraker Connector %(version)s is installed, but OctoKlipper does "
+        "not support it yet: the two cannot be used together. Support for the "
+        "connector will be developed on a later feature branch. Use either "
+        "OctoKlipper or the Moonraker Connector for now."
+    ) % {"version": info["version"] or gettext("unknown version")}
+
+
+def connector_reads_responses(connector):
+    """True when OctoKlipper can see printer responses for ``connector``.
+
+    ``None`` means nothing is configured yet, where OctoPrint defaults to the
+    serial connector.
+    """
+    return connector is None or connector in RESPONSE_CONNECTORS
+
+
+def connector_response_warning(connector):
+    """A note for connectors whose printer responses OctoKlipper cannot read.
+
+    ``None`` for the serial connector, the only one whose lines reach the gcode
+    protocol hooks OctoKlipper parses.
+    """
+    if connector_reads_responses(connector):
+        return None
+    return gettext(
+        "OctoKlipper cannot read printer responses over the %(connector)s "
+        "connector: OctoPrint only passes them through its gcode protocol hooks "
+        "for the serial connector. Features that rely on console output (macro "
+        "responses, probe and SAVE_CONFIG messages, PID tuning) will not work. "
+        "Support is planned for a later feature branch."
+    ) % {"connector": connector}
+
 
 # Klipper raises this when it cannot read printer.cfg. Seeing it in the terminal
 # after sending "status" is the documented proof that OctoPrint reached Klipper
@@ -352,28 +456,272 @@ def validate_detected_port(value, candidates):
         return None
     if expanded not in [os.path.expanduser(candidate) for candidate in candidates if candidate]:
         return None
-    if not os.path.exists(expanded):
+    # lexists, not exists: Klipper's klippy.serial is a symlink to a pty that
+    # only resolves while Klipper runs, so a dangling link is a valid port.
+    if not os.path.lexists(expanded):
         return None
     return expanded
 
 
-def check_serial_port(port, additional_ports, port_exists, candidates=None):
+def describe_serial_port(path, exists, is_symlink=False, target=None):
+    """Describe a serial port path from already-collected filesystem facts.
+
+    Pure so the symlink cases can be unit tested without creating devices.
+
+    Klipper writes ``~/printer_data/comms/klippy.serial`` as a symlink to a pty
+    such as ``/dev/pts/0``. That target only exists while Klipper runs, so a
+    dangling symlink is the normal state on a stopped Klipper and must not be
+    reported as a missing port.
+
+    Args:
+        path (str): the port path as configured.
+        exists (bool): whether the path resolves (``os.path.exists``).
+        is_symlink (bool): whether the path itself is a symlink.
+        target (str, optional): the link target, when known.
+
+    Returns:
+        dict: ``path``, ``exists``, ``is_symlink``, ``target``, ``dangling``
+        and ``is_pty``.
+    """
+    return dict(
+        path=path,
+        exists=bool(exists),
+        is_symlink=bool(is_symlink),
+        target=target,
+        dangling=bool(is_symlink and not exists),
+        is_pty=bool(target and str(target).startswith("/dev/pts/")),
+    )
+
+
+def serial_port_state(path):
+    """Read the filesystem facts for a serial port path.
+
+    Uses ``os.path.islink`` (not ``exists``) so a dangling Klipper symlink is
+    still recognised as a configured port.
+    """
+    expanded = resolve_path(path or "")
+    is_link = bool(expanded) and os.path.islink(expanded)
+    return describe_serial_port(
+        expanded,
+        os.path.exists(expanded),
+        is_link,
+        os.path.realpath(expanded) if is_link else None,
+    )
+
+
+def absolute_serial_port(port):
+    """Return the absolute path for a configured serial port, or ``None``.
+
+    OctoPrint passes additional ports to ``glob.glob()``, which expands neither
+    ``~`` nor environment variables, so a tilde path never shows up in its port
+    list. The stored value therefore has to be absolute.
+
+    Args:
+        port (str): the configured value.
+
+    Returns:
+        str or None: the expanded absolute path, or ``None`` for an empty or
+        still-relative value.
+    """
+    if not port:
+        return None
+    expanded = os.path.expanduser(os.path.expandvars(str(port).strip()))
+    # A leading "/" counts as absolute even on Windows, where ntpath.isabs()
+    # wants a drive: the plugin only ever deals with POSIX device paths.
+    if not (os.path.isabs(expanded) or expanded.startswith("/")):
+        return None
+    return expanded
+
+
+def normalize_serial_ports(port, additional_ports):
+    """Expand ``~``/env vars in the configured port and the additional list.
+
+    Args:
+        port (str): the configured port.
+        additional_ports (list): OctoPrint's configured additional ports.
+
+    Returns:
+        tuple: ``(port, additional_ports, changed)``.
+    """
+    entries = list(additional_ports or [])
+    normalized_port = absolute_serial_port(port) or port
+
+    normalized = []
+    for entry in entries:
+        absolute = absolute_serial_port(entry) or entry
+        if absolute not in normalized:
+            normalized.append(absolute)
+
+    changed = normalized_port != port or normalized != entries
+    return normalized_port, normalized, changed
+
+
+def find_kiauh_config_dirs(patterns=None, globber=None, isdir=None):
+    """Absolute KIAUH ``printer_data/config`` directories on this host.
+
+    Args:
+        patterns (tuple, optional): glob patterns to search.
+        globber (callable, optional): ``glob.glob`` replacement for tests.
+        isdir (callable, optional): ``os.path.isdir`` replacement for tests.
+
+    Returns:
+        list: sorted, de-duplicated absolute directories that exist.
+    """
+    globber = globber or glob.glob
+    isdir = isdir or os.path.isdir
+    found = set()
+    for pattern in patterns or MODERN_CONFIG_DIR_PATTERNS:
+        for match in globber(pattern) or []:
+            if match and isdir(match):
+                found.add(match)
+    return sorted(found)
+
+
+def check_config_dir(
+    config_path, baseconfig, config_path_exists, baseconfig_exists, candidates=None
+):
+    """Check the configured Klipper config directory and base config.
+
+    Args:
+        config_path (str): the configured config directory.
+        baseconfig (str): the configured base config file.
+        config_path_exists (bool): whether the directory exists.
+        baseconfig_exists (bool): whether the base config file exists.
+        candidates (list, optional): detected KIAUH config directories.
+
+    Returns:
+        dict: ``ok``, ``status`` (``ok``/``error``) and ``suggestion`` (a
+        detected directory, or ``None``).
+    """
+    ok = bool(config_path_exists and baseconfig_exists)
+    suggestion = None
+    if not ok:
+        current = os.path.normpath(config_path or "")
+        for candidate in candidates or []:
+            if candidate and os.path.normpath(candidate) != current:
+                suggestion = candidate
+                break
+    return dict(
+        ok=ok,
+        status="ok" if ok else "error",
+        suggestion=suggestion,
+    )
+
+
+def validate_detected_config_path(value, candidates):
+    """Validate a detected config directory before it is written to the settings.
+
+    Only a directory from the server's own candidate list is accepted, so the
+    wizard fix cannot be used as a generic settings writer.
+
+    Args:
+        value (str): the directory reported by the client.
+        candidates (list): known candidates from the wizard payload.
+
+    Returns:
+        str or None: the absolute directory to store, or ``None`` when rejected.
+    """
+    if not value or not candidates:
+        return None
+
+    expanded = os.path.expanduser(value)
+    if not os.path.isabs(expanded) and not expanded.startswith("/"):
+        return None
+    if expanded not in [os.path.expanduser(c) for c in candidates if c]:
+        return None
+    if not os.path.isdir(expanded):
+        return None
+    return expanded
+
+
+def preferred_config_path(config_path, baseconfig_exists, candidates=None):
+    """Return the config directory to switch to, or ``None`` to leave it alone.
+
+    Switches only when the configured base config is missing — OctoPrint creates
+    the configured storage directory on startup, so "directory missing" is not a
+    usable signal, and a working base config is never replaced.
+
+    Args:
+        config_path (str): the configured config directory.
+        baseconfig_exists (bool): whether the configured base config file exists.
+        candidates (list, optional): detected KIAUH config directories.
+
+    Returns:
+        str or None: the absolute directory to store, or ``None``.
+    """
+    if baseconfig_exists:
+        return None
+    current = os.path.normpath(config_path or "")
+    for candidate in candidates or []:
+        if candidate and os.path.normpath(candidate) != current:
+            return candidate
+    return None
+
+
+def find_modern_serial_ports(patterns=None, globber=None):
+    """Absolute ``klippy.serial`` paths found in other users' homes.
+
+    KIAUH installs Klipper in the home of the user that ran it, which may not be
+    the user OctoPrint runs as, so ``~`` can resolve to the wrong home. The
+    matches are returned as absolute paths because OctoPrint's own serial port
+    list passes additional ports through ``glob.glob``, which does not expand
+    ``~``. A dangling symlink still counts (Klipper not running).
+
+    Args:
+        patterns (tuple, optional): glob patterns to search.
+        globber (callable, optional): ``glob.glob`` replacement for tests.
+
+    Returns:
+        list: sorted, de-duplicated absolute paths.
+    """
+    globber = globber or glob.glob
+    found = set()
+    for pattern in patterns or MODERN_SERIAL_PORT_PATTERNS:
+        for match in globber(pattern) or []:
+            if match:
+                found.add(match)
+    return sorted(found)
+
+
+def check_serial_port(port, additional_ports, port_state, candidates=None):
     """Check whether the Klipper virtual serial port is usable.
 
     Args:
         port (str): the port configured in OctoKlipper.
         additional_ports (list): OctoPrint's configured additional ports.
-        port_exists (bool): whether the port file exists on disk.
+        port_state (dict or bool): the result of :func:`describe_serial_port`
+            (a plain bool is accepted as the legacy "exists" shorthand).
         candidates (list, optional): other known Klipper serial ports to
             suggest when the configured one is not usable.
 
     Returns:
-        dict: ``port``, ``registered``, ``port_exists``, ``ok`` and
-        ``suggestion`` (a better candidate, or ``None``).
+        dict: ``port``, ``registered``, ``port_exists``, ``status``
+        (``ok``/``warning``/``error``), ``ok``, ``dangling``, ``target``,
+        ``is_pty`` and ``suggestion`` (a better candidate, or ``None``).
     """
+    if not isinstance(port_state, dict):
+        port_state = describe_serial_port(port, bool(port_state))
+
     registered = bool(port) and port in (additional_ports or [])
+    port_exists = bool(port_state.get("exists"))
+    dangling = bool(port_state.get("dangling"))
+    # A tilde/env-var path can never work: OctoPrint's port list goes through
+    # glob.glob(), which does not expand it, and the port can never be opened.
+    needs_expansion = bool(port) and absolute_serial_port(port) != port
+
+    if needs_expansion:
+        status = "error"
+    elif registered and port_exists:
+        status = "ok"
+    elif registered and dangling:
+        # Klipper's klippy.serial is a symlink to a pty that only exists while
+        # Klipper runs, so this is expected on a stopped Klipper.
+        status = "warning"
+    else:
+        status = "error"
+
     suggestion = None
-    if not (registered and port_exists):
+    if status != "ok":
         for candidate in candidates or []:
             if candidate and candidate != port:
                 suggestion = candidate
@@ -381,8 +729,13 @@ def check_serial_port(port, additional_ports, port_exists, candidates=None):
     return dict(
         port=port,
         registered=registered,
-        port_exists=bool(port_exists),
-        ok=bool(registered and port_exists),
+        port_exists=port_exists,
+        needs_expansion=needs_expansion,
+        status=status,
+        ok=status == "ok",
+        dangling=dangling,
+        target=port_state.get("target"),
+        is_pty=bool(port_state.get("is_pty")),
         suggestion=suggestion,
     )
 
@@ -602,22 +955,21 @@ def check_moonraker(plugin_info):
     always flagged experimental and always carries the warning text.
 
     Args:
-        plugin_info (dict, optional): the plugin manager's info dict for
-            ``moonraker_connector``, or ``None`` when it is not installed.
+        plugin_info (PluginInfo, optional): the plugin manager's info for
+            ``MOONRAKER_CONNECTOR_ID``, or ``None`` when it is not installed.
 
     Returns:
-        dict: ``installed``, ``version``, ``experimental``, ``warning`` and
-        ``port``.
+        dict: ``installed``, ``version``, ``connector``, ``experimental``,
+        ``warning`` and ``port``.
     """
     installed = bool(plugin_info)
-    version = None
-    if installed:
-        version = plugin_info.get("version")
+    version = moonraker_version(plugin_info)
     return dict(
         installed=installed,
         version=version,
+        connector=MOONRAKER_CONNECTOR_NAME,
         experimental=True,
-        warning=moonraker_warning(),
+        warning=moonraker_warning(version),
         port=MOONRAKER_DEFAULT_PORT,
     )
 

@@ -35,6 +35,13 @@ _KLIPPER_PARAM_RE = re.compile(
     r"(?<!\{)\{[^{}]*\b(?:params|rawparams|input)\.(\w+)[^{}]*\}"
 )
 
+# Matches a Klipper runtime parameter that carries a Jinja2 default, e.g.
+# {params.X|default(0)} or {% set Z = params.Z|default(50)|float %}. The
+# default preselects the dialog field.
+_KLIPPER_PARAM_DEFAULT_RE = re.compile(
+    r"\b(?:params|rawparams|input)\.(\w+)\s*\|\s*default\(\s*([^()]*?)\s*\)"
+)
+
 _INCLUDE_RE = re.compile(r"^\s*\[include\s+(.+?)\s*\]\s*$", re.IGNORECASE)
 _SECTION_RE = re.compile(r"^\s*\[([^\]]+)\]\s*$")
 _GCODE_MACRO_RE = re.compile(r"^gcode_macro\s+(.+)$", re.IGNORECASE)
@@ -163,6 +170,87 @@ def _read_file(path):
 read_config_file = _read_file
 
 
+def _clean_default(value):
+    """Strip the surrounding quotes from a Jinja2 default value."""
+    value = (value or "").strip()
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
+        return value[1:-1]
+    return value
+
+
+def _param_type(filters, default):
+    """Guess the input type from the Jinja2 filters and the default value.
+
+    ``|float``/``|round`` accept decimals, ``|int`` only whole numbers, and a
+    numeric default (even without a filter) wants a number field. Everything
+    else stays free text, because Klipper params are strings and a macro may
+    accept words.
+    """
+    filters = filters or ""
+    if re.search(r"\b(?:float|round)\b", filters):
+        return "number"
+    if re.search(r"\bint\b", filters):
+        return "integer"
+    value = _clean_default(default) if default is not None else ""
+    if re.fullmatch(r"[-+]?\d+", value):
+        return "number"
+    if re.fullmatch(r"[-+]?(?:\d+\.\d*|\.\d+)", value):
+        return "number"
+    return "text"
+
+
+def _klipper_param_types(gcode, names):
+    """Map each collected Klipper param to its dialog input type.
+
+    Looks at the filter chain that follows ``params.NAME|`` and at the default
+    from ``params.NAME|default(...)``.
+    """
+    types = {}
+    for name in names:
+        chain_re = re.compile(
+            r"\b(?:params|rawparams|input)\." + re.escape(name) + r"\s*\|([^}%]*)"
+        )
+        match = chain_re.search(gcode or "")
+        filters = match.group(1) if match else ""
+        default = None
+        default_match = re.search(
+            r"\b(?:params|rawparams|input)\."
+            + re.escape(name)
+            + r"\s*\|\s*default\(\s*([^()]*?)\s*\)",
+            gcode or "",
+        )
+        if default_match:
+            default = default_match.group(1)
+        types[name] = _param_type(filters, default)
+    return types
+
+
+def _parse_param_placeholders(gcode):
+    """Extract the plugin's ``{label:..., default:...}`` placeholders in order.
+
+    Returns a list of dicts with ``label``/``default``/``unit``, ``options``
+    (a list) and ``raw`` (the placeholder as written), so the frontend can
+    build the dialog from this instead of re-scanning every ``{...}`` in the
+    body — which turned Jinja2 expressions like ``{% set X = ... %}`` into
+    bogus input rows.
+    """
+    placeholders = []
+    for raw in _PARAM_PLACEHOLDER_RE.findall(gcode or ""):
+        fields = {"raw": raw}
+        for part in raw.strip()[1:-1].split(","):
+            if ":" not in part:
+                continue
+            key, _sep, value = part.partition(":")
+            key = key.strip().lower()
+            value = value.strip()
+            if key == "options":
+                fields["options"] = [o.strip() for o in value.split("|") if o.strip()]
+            elif key in ("label", "default", "unit"):
+                fields[key] = value
+        placeholders.append(fields)
+    return placeholders
+
+
 def _parse_macro_section(lines, section_name, source_file):
     """Extract a macro dict from a ``[gcode_macro NAME]`` section's lines."""
     name = section_name.strip()
@@ -188,18 +276,31 @@ def _parse_macro_section(lines, section_name, source_file):
             elif key == "description" and not description:
                 description = value
     gcode = "\n".join(gcode_lines)
+    placeholders = _parse_param_placeholders(gcode)
+    klipper_names = list(dict.fromkeys(_KLIPPER_PARAM_RE.findall(gcode)))
+    param_defaults = {}
+    for param_name, default in _KLIPPER_PARAM_DEFAULT_RE.findall(gcode):
+        # Only real single-brace params get a default; {{ params.X|default() }}
+        # is a plain Jinja2 expression and not part of the dialog. First
+        # occurrence wins, matching the order the dialog shows them.
+        if param_name in klipper_names:
+            param_defaults.setdefault(param_name, _clean_default(default))
     return dict(
         name=name,
         gcode=gcode,
         description=description,
-        has_params=bool(
-            _PARAM_PLACEHOLDER_RE.search(gcode) or _KLIPPER_PARAM_RE.search(gcode)
-        ),
+        has_params=bool(placeholders or klipper_names),
         # Klipper runtime parameter names ({params.X}, {rawparams.X},
         # {input.X}), deduplicated in order of appearance. The frontend builds
         # its parameter dialog from these instead of re-deriving them with a
         # second, drifted regex.
-        klipper_params=list(dict.fromkeys(_KLIPPER_PARAM_RE.findall(gcode))),
+        klipper_params=klipper_names,
+        # Defaults from {params.X|default(...)}, used to preselect the fields.
+        klipper_param_defaults=param_defaults,
+        # Input type per param ("number"/"integer"/"text") for the dialog.
+        klipper_param_types=_klipper_param_types(gcode, klipper_names),
+        # Plugin placeholders ({label:..., default:..., options:...}).
+        param_placeholders=placeholders,
         source=source_file,
     )
 

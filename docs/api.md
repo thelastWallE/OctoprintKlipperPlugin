@@ -604,6 +604,7 @@ Example Response (abridged):
       "moonraker": {
         "installed": false,
         "version": null,
+        "connector": "moonraker",
         "experimental": true,
         "warning": "...",
         "port": 7125

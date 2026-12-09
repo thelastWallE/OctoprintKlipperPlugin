@@ -1,8 +1,9 @@
 # OctoKlipper 0.5.0 rc2
 
-A follow-up to [0.5.0 rc1](release_note_0.5.0.md) that fixes the most common
-reason OctoPrint never sees a working Klipper connection, gets the settings gear
-out of the sidebar panels, and restores the translated sidebar panel.
+A follow-up to 0.5.0 rc1 that fixes the most common reason OctoPrint never
+sees a working Klipper connection, gets the settings gear out of the sidebar
+panels, and restores the translated sidebar panel. Everything below is rolled
+into the [0.5.0 release notes](release_note_0.5.0.md).
 
 ## 🧭 Setup Wizard
 

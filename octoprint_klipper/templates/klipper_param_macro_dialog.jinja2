@@ -14,7 +14,14 @@
           <span class="add-on" data-bind="text: unit"></span>
         </div>
         <!-- /ko -->
-        <!-- ko if: !$data.hasOwnProperty("options") -->
+        <!-- ko if: !$data.hasOwnProperty("options") && ($data.inputType === "number" || $data.inputType === "integer") -->
+        <div class="input-append klipper-w-100">
+          <input type="number" class="input-block-level"
+            data-bind="attr: { step: $data.inputType === 'integer' ? '1' : 'any', inputmode: $data.inputType === 'integer' ? 'numeric' : 'decimal' }, value: value">
+          <span class="add-on" data-bind="text: unit"></span>
+        </div>
+        <!-- /ko -->
+        <!-- ko if: !$data.hasOwnProperty("options") && ($data.inputType !== "number" && $data.inputType !== "integer") -->
         <div class="input-append klipper-w-100">
           <input type="text" class="input-block-level" data-bind="value: value">
           <span class="add-on" data-bind="text: unit"></span>

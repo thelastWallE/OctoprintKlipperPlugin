@@ -378,3 +378,167 @@ class TestKlipperParamCollection:
         macros = KlipperMacroParser.parse_macros(cfg)
         assert macros[0]["has_params"] is True
         assert macros[0]["klipper_params"] == []
+
+
+class TestKlipperParamTypes:
+    """The dialog restricts fields to the type the macro actually uses."""
+
+    def test_float_filter_makes_a_decimal_number_field(self, tmp_path):
+        cfg = _write(
+            tmp_path / "printer.cfg",
+            "[gcode_macro M600]\n"
+            "gcode:\n"
+            "    {% set X = params.X|default(0)|float %}\n"
+            "    G1 X{X}\n",
+        )
+        macro = KlipperMacroParser.parse_macros(cfg)[0]
+        assert macro["klipper_param_types"] == {"X": "number"}
+
+    def test_int_filter_makes_an_integer_field(self, tmp_path):
+        cfg = _write(
+            tmp_path / "printer.cfg",
+            "[gcode_macro REPEAT]\n"
+            "gcode:\n"
+            "    {% set N = params.N|default(3)|int %}\n"
+            "    G4 P{N}\n",
+        )
+        macro = KlipperMacroParser.parse_macros(cfg)[0]
+        assert macro["klipper_param_types"] == {"N": "integer"}
+
+    def test_int_with_float_filter_stays_decimal(self, tmp_path):
+        cfg = _write(
+            tmp_path / "printer.cfg",
+            "[gcode_macro MOVE]\n"
+            "gcode:\n"
+            "    {% set Z = params.Z|default(0)|int|float %}\n"
+            "    G1 Z{Z}\n",
+        )
+        macro = KlipperMacroParser.parse_macros(cfg)[0]
+        assert macro["klipper_param_types"] == {"Z": "number"}
+
+    def test_numeric_default_without_filter_is_a_number(self, tmp_path):
+        cfg = _write(
+            tmp_path / "printer.cfg",
+            "[gcode_macro FAN]\n"
+            "gcode:\n"
+            "    SET FAN={params.SPEED|default(255)}\n",
+        )
+        macro = KlipperMacroParser.parse_macros(cfg)[0]
+        assert macro["klipper_param_types"] == {"SPEED": "number"}
+
+    def test_text_parameter_stays_text(self, tmp_path):
+        cfg = _write(
+            tmp_path / "printer.cfg",
+            "[gcode_macro MSG]\n"
+            "gcode:\n"
+            "    {% set M = params.MSG|default('hello') %}\n"
+            "    M117 {M}\n"
+            "    SET X={params.OTHER}\n",
+        )
+        macro = KlipperMacroParser.parse_macros(cfg)[0]
+        assert macro["klipper_param_types"] == {"MSG": "text", "OTHER": "text"}
+
+
+class TestKlipperParamDefaults:
+    """Defaults from ``params.X|default(...)`` preselect the dialog fields."""
+
+    def test_extracts_numeric_defaults(self, tmp_path):
+        cfg = _write(
+            tmp_path / "printer.cfg",
+            "[gcode_macro M600]\n"
+            "gcode:\n"
+            "    {% set X = params.X|default(0)|float %}\n"
+            "    {% set Y = params.Y|default(0)|float %}\n"
+            "    {% set Z = params.Z|default(50)|float %}\n"
+            "    G1 X{X} Y{Y} Z{Z}\n",
+        )
+        macro = KlipperMacroParser.parse_macros(cfg)[0]
+        assert macro["name"] == "M600"
+        assert macro["klipper_params"] == ["X", "Y", "Z"]
+        assert macro["klipper_param_defaults"] == {"X": "0", "Y": "0", "Z": "50"}
+
+    def test_strips_quotes_from_string_defaults(self, tmp_path):
+        cfg = _write(
+            tmp_path / "printer.cfg",
+            "[gcode_macro MSG]\n"
+            "gcode:\n"
+            "    {% set M = params.MSG|default('hello') %}\n"
+            "    M117 {M}\n",
+        )
+        macro = KlipperMacroParser.parse_macros(cfg)[0]
+        assert macro["klipper_param_defaults"] == {"MSG": "hello"}
+
+    def test_params_without_default_are_absent(self, tmp_path):
+        cfg = _write(
+            tmp_path / "printer.cfg",
+            "[gcode_macro PARAMS]\n"
+            "gcode:\n"
+            "    SET X={params.LENGTH}\n",
+        )
+        macro = KlipperMacroParser.parse_macros(cfg)[0]
+        assert macro["klipper_params"] == ["LENGTH"]
+        assert macro["klipper_param_defaults"] == {}
+
+    def test_double_brace_default_is_not_a_klipper_param_default(self, tmp_path):
+        cfg = _write(
+            tmp_path / "printer.cfg",
+            "[gcode_macro FOO]\n"
+            "gcode:\n"
+            "    M117 {{ params.MSG|default('hi') }}\n"
+            "    M118 {params.BAR}\n",
+        )
+        macro = KlipperMacroParser.parse_macros(cfg)[0]
+        assert macro["klipper_params"] == ["BAR"]
+        assert "MSG" not in macro["klipper_param_defaults"]
+
+
+class TestParamPlaceholders:
+    """The dialog's fields come from the backend so stray ``{...}`` Jinja2
+    expressions cannot become bogus "Input N" rows."""
+
+    def test_m600_has_no_placeholder_fields(self, tmp_path):
+        cfg = _write(
+            tmp_path / "printer.cfg",
+            "[gcode_macro M600]\n"
+            "gcode:\n"
+            "    {% set X = params.X|default(0)|float %}\n"
+            "    {% set Z = params.Z|default(50)|float %}\n"
+            "    G91\n"
+            "    G1 Z{Z}\n"
+            "    G90\n"
+            "    G1 X{X}\n",
+        )
+        macro = KlipperMacroParser.parse_macros(cfg)[0]
+        assert macro["param_placeholders"] == []
+        assert macro["klipper_params"] == ["X", "Z"]
+
+    def test_parses_label_default_options_and_unit(self, tmp_path):
+        raw = "{label:Heater, default:extruder, options:extruder|extruder1, unit:°C}"
+        cfg = _write(
+            tmp_path / "printer.cfg",
+            "[gcode_macro PID_CALIBRATE]\n"
+            "gcode:\n" +
+            "    PID_CALIBRATE HEATER=%s\n" % raw,
+        )
+        macro = KlipperMacroParser.parse_macros(cfg)[0]
+        assert len(macro["param_placeholders"]) == 1
+        placeholder = macro["param_placeholders"][0]
+        assert placeholder["label"] == "Heater"
+        assert placeholder["default"] == "extruder"
+        assert placeholder["options"] == ["extruder", "extruder1"]
+        assert placeholder["unit"] == "°C"
+        assert placeholder["raw"] == raw
+
+    def test_keeps_placeholder_order(self, tmp_path):
+        cfg = _write(
+            tmp_path / "printer.cfg",
+            "[gcode_macro TWO]\n"
+            "gcode:\n"
+            "    M117 {label:First}\n"
+            "    M118 {label:Second, default:2}\n",
+        )
+        macro = KlipperMacroParser.parse_macros(cfg)[0]
+        assert [p["label"] for p in macro["param_placeholders"]] == [
+            "First",
+            "Second",
+        ]

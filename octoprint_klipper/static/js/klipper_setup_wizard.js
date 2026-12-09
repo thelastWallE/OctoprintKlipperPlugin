@@ -233,6 +233,28 @@ $(function () {
 
       // 3. Config directory
       var cfgOk = s.config.config_path_exists && s.config.baseconfig_exists;
+      var cfgCheck = s.config.check || {};
+      var cfgItems = [
+        {
+          severity: s.config.config_path_exists ? "ok" : "error",
+          label: s.config.config_path,
+          text: s.config.config_path_exists
+            ? gettext("directory exists")
+            : gettext("directory missing"),
+        },
+        {
+          severity: s.config.baseconfig_exists ? "ok" : "error",
+          label: s.config.baseconfig,
+          text: s.config.baseconfig_exists ? gettext("file exists") : gettext("file missing"),
+        },
+      ];
+      if (cfgCheck.suggestion) {
+        cfgItems.push({
+          severity: "info",
+          label: cfgCheck.suggestion,
+          text: gettext("a Klipper config directory was found — Klipper reads printer.cfg from here"),
+        });
+      }
       steps.push(
         step(
           cfgOk ? "ok" : "error",
@@ -242,24 +264,18 @@ $(function () {
                 path: s.config.baseconfig,
               })
             : gettext("The Klipper config directory or base config could not be found."),
-          {
-            items: [
-              {
-                severity: s.config.config_path_exists ? "ok" : "error",
-                label: s.config.config_path,
-                text: s.config.config_path_exists
-                  ? gettext("directory exists")
-                  : gettext("directory missing"),
-              },
-              {
-                severity: s.config.baseconfig_exists ? "ok" : "error",
-                label: s.config.baseconfig,
-                text: s.config.baseconfig_exists
-                  ? gettext("file exists")
-                  : gettext("file missing"),
-              },
-            ],
-          },
+          cfgCheck.suggestion
+            ? {
+                items: cfgItems,
+                fixLabel: gettext("Use detected config directory"),
+                fixHint: _.sprintf(
+                  gettext("Uses %(path)s as the config directory and its printer.cfg as the base config."),
+                  { path: cfgCheck.suggestion },
+                ),
+                action: "useDetectedConfigPath",
+                actionValue: cfgCheck.suggestion,
+              }
+            : { items: cfgItems },
         ),
       );
 
@@ -327,11 +343,33 @@ $(function () {
             : gettext("NOT registered as an additional serial port"),
         },
         {
-          severity: sc.port_exists ? "ok" : "warning",
+          severity: sc.needs_expansion
+            ? "error"
+            : sc.port_exists
+              ? "ok"
+              : "warning",
           label: s.serial.port,
-          text: sc.port_exists
-            ? gettext("the port file exists")
-            : gettext("the port file does not exist yet (Klipper may not be running)"),
+          text: sc.needs_expansion
+            ? gettext(
+                "OctoPrint does not expand ~ or environment variables in the serial port, so this path cannot be used",
+              )
+            : sc.port_exists
+              ? sc.target
+                ? _.sprintf(
+                    gettext("the port file exists (symlink to %(target)s)"),
+                    { target: sc.target },
+                  )
+                : gettext("the port file exists")
+              : sc.dangling
+                ? _.sprintf(
+                    gettext(
+                      "the port is a symlink to %(target)s, which only exists while Klipper is running",
+                    ),
+                    { target: sc.target || gettext("an unknown target") },
+                  )
+                : gettext(
+                    "the port file does not exist yet (Klipper may not be running)",
+                  ),
         },
       ];
       if (sc.suggestion) {
@@ -343,9 +381,18 @@ $(function () {
       }
 
       // Switching to a port Klipper actually creates beats merely registering
-      // the configured one, so it wins when a candidate was found.
+      // the configured one, so it wins when a candidate was found. A tilde path
+      // is fixed first: OctoPrint cannot use it at all.
       var serialFix = null;
-      if (sc.suggestion) {
+      if (sc.needs_expansion) {
+        serialFix = {
+          fixLabel: gettext("Use absolute path"),
+          fixHint: gettext(
+            "Stores the expanded absolute path, because OctoPrint does not expand ~ or environment variables in the serial port.",
+          ),
+          action: "addPort",
+        };
+      } else if (sc.suggestion) {
         serialFix = {
           fixLabel: gettext("Use detected port"),
           fixHint: _.sprintf(
@@ -368,11 +415,15 @@ $(function () {
 
       steps.push(
         step(
-          sc.ok ? "ok" : "error",
+          sc.status || (sc.ok ? "ok" : "error"),
           gettext("Serial port"),
           sc.ok
             ? gettext("The Klipper virtual serial port is registered and available.")
-            : gettext("OctoPrint cannot use the Klipper virtual serial port yet."),
+            : sc.needs_expansion
+              ? gettext(
+                  "The Klipper serial port is not an absolute path. OctoPrint does not expand ~ or environment variables, so it cannot be used.",
+                )
+              : gettext("OctoPrint cannot use the Klipper virtual serial port yet."),
           _.extend({ items: portItems }, serialFix),
         ),
       );
@@ -402,14 +453,17 @@ $(function () {
         ),
       );
 
-      // 8. Connect & verify. Skipped for the Moonraker connector: "status" is
-      // a Klipper serial command it does not speak.
-      if (s.moonraker.installed && s.connection.connector === "moonraker") {
+      // 8. Connect & verify. Skipped for connectors whose responses never reach
+      // OctoKlipper: OctoPrint only fires the gcode protocol hooks for the
+      // serial connector, so sending "status" would not be verifiable there.
+      if (s.connection.responses_available === false) {
         steps.push(
           step(
             "skipped",
             gettext("Connect & verify"),
-            gettext("Verification is not available for the Moonraker connector."),
+            gettext(
+              "Printer responses are not available over this connector, so OctoKlipper cannot verify the connection or parse console output.",
+            ),
           ),
         );
       } else {
@@ -447,7 +501,10 @@ $(function () {
                 version: s.moonraker.version || gettext("unknown version"),
               })
             : gettext("The Moonraker Connector is not installed."),
-          { warning: s.moonraker.warning },
+          {
+            warning: s.moonraker.warning,
+            docs: "https://github.com/OctoPrint/OctoPrint-MoonrakerConnector#readme",
+          },
         ),
       );
 

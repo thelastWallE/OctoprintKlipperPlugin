@@ -1,4 +1,5 @@
 """Tests for the plugin's settings writes performed by the setup wizard."""
+import os
 from unittest import mock
 
 import pytest
@@ -111,6 +112,49 @@ def test_add_port_notifies_clients(plugin_self, patched_version):
     kwargs = _save_kwargs(plugin_self)
     assert kwargs.get("force") is True
     assert kwargs.get("trigger_event") is True
+
+
+def test_set_port_stores_the_absolute_path(plugin_self, patched_version):
+    """A tilde would never appear in OctoPrint's port list (glob.glob)."""
+    patched_version.return_value = "2.0.0rc6"
+    expanded = os.path.expanduser("~/printer_data/comms/klippy.serial")
+
+    with mock.patch("octoprint_klipper.flask.jsonify") as jsonify:
+        jsonify.return_value = "response"
+        KlipperPlugin._apply_setup_wizard(
+            plugin_self,
+            {"action": "setPort", "value": "~/printer_data/comms/klippy.serial"},
+        )
+
+    plugin_self._settings.set.assert_called_once_with(
+        ["connection", "port"], expanded
+    )
+
+
+def test_add_port_stores_the_absolute_path(plugin_self, patched_version):
+    """OctoPrint's glob.glob() does not expand ~, so a tilde path is useless."""
+    patched_version.return_value = "2.0.0rc6"
+    expanded = os.path.expanduser("~/printer_data/comms/klippy.serial")
+    plugin_self._settings.get.return_value = "~/printer_data/comms/klippy.serial"
+    plugin_self._settings.global_get.return_value = [
+        "~/printer_data/comms/klippy.serial"
+    ]
+    plugin_self._additional_ports_path = lambda: [
+        "plugins",
+        "serial_connector",
+        "additionalPorts",
+    ]
+
+    with mock.patch("octoprint_klipper.flask.jsonify") as jsonify:
+        jsonify.return_value = "response"
+        KlipperPlugin._apply_setup_wizard(plugin_self, {"action": "addPort"})
+
+    plugin_self._settings.set.assert_called_once_with(
+        ["connection", "port"], expanded
+    )
+    plugin_self._settings.global_set.assert_called_once_with(
+        ["plugins", "serial_connector", "additionalPorts"], [expanded]
+    )
 
 
 def test_use_detected_port_notifies_clients(plugin_self, patched_version, tmp_path):

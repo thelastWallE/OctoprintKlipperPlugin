@@ -34,6 +34,9 @@ $(function () {
       self.macroName(macro.name());
       self.callerViewModel = callerViewModel;
       self.isKlipperParams = false;
+      // Settings macros carry their own placeholder syntax in the body; they
+      // are substituted by position below.
+      self.macroPlaceholders = null;
 
       var matches = self.macro.match(paramObjRegex);
       var params = [];
@@ -77,47 +80,55 @@ $(function () {
       self.callerViewModel = callerViewModel;
       self.isKlipperParams = false;
 
-      // Klipper runtime parameters ({params.X}, {rawparams.X}, {input.X}) are
-      // collected via the dialog and sent as MACRONAME X=value arguments. The
-      // names come from the backend (klipper_params) — the single source of
-      // truth for this detection, so the frontend no longer carries a second,
-      // drifted regex.
+      // Both lists come from the backend (klipper_params / param_placeholders)
+      // so the frontend never re-scans the body. Scanning every {...} turned
+      // Jinja2 expressions such as "{% set X = params.X|default(0) %}" and
+      // references like "{Z}" into bogus "Input N" rows.
       var klipperNames = (macro.klipper_params || []).slice();
+      var klipperDefaults = macro.klipper_param_defaults || {};
+      var klipperTypes = macro.klipper_param_types || {};
 
       // Plugin placeholders ({label:..., default:..., options:...}) are
-      // substituted into the gcode body before sending. Collect them too so a
-      // macro that mixes both styles doesn't silently drop one set.
-      var matches = self.macro.match(paramObjRegex) || [];
+      // substituted into the gcode body before sending.
+      var placeholders = macro.param_placeholders || [];
+      self.macroPlaceholders = _.map(placeholders, function (p) {
+        return p.raw;
+      });
       var params = [];
-      for (var i = 0; i < matches.length; i++) {
-        var obj = {};
-        var res = keyValueRegex.exec(matches[i]);
-        while (res != null) {
-          if ("options" == res[1]) {
-            obj["options"] = res[2].trim().split("|");
-          } else {
-            obj[res[1]] = res[2].trim();
-          }
-          res = keyValueRegex.exec(matches[i]);
+      for (var i = 0; i < placeholders.length; i++) {
+        var source = placeholders[i];
+        var obj = {
+          label: source.label || "Input " + (i + 1),
+          unit: source.unit || "",
+        };
+        if (source.options && source.options.length) {
+          obj.options = source.options;
         }
-        if (!("label" in obj)) obj["label"] = "Input " + (i + 1);
-        if (!("unit" in obj)) obj["unit"] = "";
         // Always provide a value observable so the dialog binding and the
         // substitution below never hit a missing value.
-        obj["value"] = ko.observable("default" in obj ? obj["default"] : "");
+        obj.value = ko.observable(
+          source["default"] !== undefined ? source["default"] : "",
+        );
         params.push(obj);
       }
 
       if (klipperNames.length) {
         self.isKlipperParams = true;
-        // Klipper params first, then any plugin placeholders.
+        // Klipper params first, then any plugin placeholders. The default from
+        // {params.X|default(...)} preselects the field.
         var kparams = [];
-        for (var i = 0; i < klipperNames.length; i++) {
+        for (var j = 0; j < klipperNames.length; j++) {
+          var name = klipperNames[j];
           kparams.push({
-            label: klipperNames[i],
-            value: ko.observable(""),
+            label: name,
+            value: ko.observable(
+              klipperDefaults[name] !== undefined ? klipperDefaults[name] : "",
+            ),
             unit: "",
-            klipperParam: klipperNames[i],
+            klipperParam: name,
+            // Restricts the field to numbers when the macro uses |float/|int
+            // or a numeric default; see klipper_param_macro_dialog.jinja2.
+            inputType: klipperTypes[name] || "text",
           });
         }
         self.parameters(kparams.concat(params));
@@ -144,7 +155,7 @@ $(function () {
         });
         var cmd = self.macroName();
         if (args.length) cmd += " " + args.join(" ");
-        self.callerViewModel._sendGcode([cmd], self.macroName());
+        self.callerViewModel._sendGcode([cmd], self.macroName(), args);
         return;
       }
 
@@ -154,11 +165,32 @@ $(function () {
         i++;
         return self.parameters()[i]["value"]();
       }
+
+      var expanded;
+      if (self.macroPlaceholders) {
+        // Parsed printer.cfg macro: only the real placeholders (as reported by
+        // the backend) are substituted, so Jinja2 expressions stay intact.
+        expanded = self.macro;
+        _.each(self.macroPlaceholders, function (raw, index) {
+          var param = self.parameters()[index];
+          expanded = expanded.split(raw).join(param ? param.value() : "");
+        });
+      } else {
+        expanded = self.macro.replace(paramObjRegex, replaceParams);
+      }
       // Use .split to create an array of strings which is sent to
       // OctoPrint.control.sendGcode instead of a single string.
-      var expanded = self.macro.replace(paramObjRegex, replaceParams);
       expanded = expanded.split(/\r\n|\r|\n/);
-      self.callerViewModel._sendGcode(expanded, self.macroName());
+      // Describe the filled-in placeholders for the log line, skipping empty
+      // ones so an untouched optional field does not clutter it.
+      var described = [];
+      _.each(self.parameters(), function (p) {
+        var v = p.value();
+        if (v !== undefined && v !== "") {
+          described.push(p.label + "=" + v);
+        }
+      });
+      self.callerViewModel._sendGcode(expanded, self.macroName(), described);
     };
   }
 
