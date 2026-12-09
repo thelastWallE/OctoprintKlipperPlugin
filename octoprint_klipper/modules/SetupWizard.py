@@ -122,9 +122,9 @@ MODERN_SERIAL_PORT_PATTERNS = (
     "/root/printer_data/comms/klippy.serial",
 )
 
-# KIAUH's Klipper reads printer.cfg from ~/printer_data/config. OctoKlipper's
-# own default (~/klipper_configs) does not match that layout, so a KIAUH install
-# uploads configs to a directory Klipper never reads.
+# KIAUH's Klipper reads printer.cfg from ~/printer_data/config, which is also
+# the plugin's default. Older versions used ~/klipper_configs, so their uploads
+# ended up in a directory Klipper never reads.
 MODERN_CONFIG_DIR = "~/printer_data/config"
 MODERN_CONFIG_DIR_PATTERNS = (
     "/home/*/printer_data/config",

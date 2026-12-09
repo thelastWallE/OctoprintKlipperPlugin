@@ -203,10 +203,10 @@ and the configured port looks missing. The wizard therefore also searches
 
 ### Klipper's config directory (KIAUH)
 
-Klipper reads `printer.cfg` from `~/printer_data/config`, while OctoKlipper's
-default is `~/klipper_configs`. On a KIAUH install the two do not match, so a
-config uploaded through OctoKlipper lands where Klipper never looks and Klipper
-reports `Unable to open config file .../printer_data/config/printer.cfg` (or a
+Klipper reads `printer.cfg` from `~/printer_data/config`, which is also
+OctoKlipper's default. Older OctoKlipper versions used `~/klipper_configs`, so a
+config uploaded through them landed where Klipper never looks and Klipper
+reported `Unable to open config file .../printer_data/config/printer.cfg` (or a
 missing `[include]`).
 
 `SetupWizard.find_kiauh_config_dirs()` searches
@@ -376,9 +376,9 @@ Example Response (abridged):
       "environment": { "octoprint_version": "2.0.0rc6", "is_linux": true },
       "klipper": { "path": "~/klipper/", "installed": true },
       "config": {
-        "config_path": "~/klipper_configs",
+        "config_path": "~/printer_data/config",
         "config_path_exists": true,
-        "baseconfig": "~/printer.cfg",
+        "baseconfig": "~/printer_data/config/printer.cfg",
         "baseconfig_exists": true,
         "tree": ["printer.cfg", "mcu.cfg"],
         "missing_includes": [],

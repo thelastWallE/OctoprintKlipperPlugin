@@ -267,10 +267,11 @@ class KlipperPlugin(
             ["configuration", "debug_logging"]
         )
 
-        # Klipper (KIAUH) reads printer.cfg from ~/printer_data/config while
-        # OctoKlipper defaults to ~/klipper_configs, so uploads landed where
-        # Klipper never looks. Switch once, but only when the configured
-        # directory does not exist — a working setup is never touched.
+        # Klipper (KIAUH) reads printer.cfg from ~/printer_data/config, which is
+        # also the default now; older versions defaulted to ~/klipper_configs,
+        # so their uploads landed where Klipper never looks. Switch once, but
+        # only when the configured base config is missing — a working setup is
+        # never touched.
         configured_config_path = self._resolve_config_path()
         detected_config_path = SetupWizard.preferred_config_path(
             configured_config_path,
@@ -431,9 +432,7 @@ class KlipperPlugin(
                 # Absolute on purpose: OctoPrint passes additional ports to
                 # glob.glob(), which does not expand "~", so a tilde default
                 # never appears in its port list.
-                port=SetupWizard.absolute_serial_port(
-                    SetupWizard.MODERN_SERIAL_PORT
-                )
+                port=SetupWizard.absolute_serial_port(SetupWizard.MODERN_SERIAL_PORT)
                 or SetupWizard.MODERN_SERIAL_PORT,
                 replace_connection_panel=True,
                 hide_editor_button=False,
@@ -476,8 +475,8 @@ class KlipperPlugin(
                 debugging=False,
                 ignore_throttled=False,
                 klipper_path="~/klipper/",
-                config_path="~/klipper_configs",
-                baseconfig="~/printer.cfg",
+                config_path="~/printer_data/config",
+                baseconfig="~/printer_data/config/printer.cfg",
                 openLastConfig=True,
                 logpath="~/printer_data/logs/",
                 restart_service_system_command="sudo service klipper restart",
@@ -759,9 +758,7 @@ class KlipperPlugin(
                     payload.get("port"), payload["baudrate"]
                 )
             elif payload.get("host"):
-                connection = "{}:{}".format(
-                    payload["host"], payload.get("port") or ""
-                )
+                connection = "{}:{}".format(payload["host"], payload.get("port") or "")
             else:
                 connection = str(
                     payload.get("port") or payload.get("connector") or "unknown"

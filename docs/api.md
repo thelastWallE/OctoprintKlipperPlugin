@@ -68,7 +68,7 @@ This will get the output of a backed up configfile:
 - **Config storage target**: `klipper_configs` — this is the value used for
   the `<target>` path segment in the config endpoints. It maps to the
   directory configured in OctoKlipper under *Configuration → Config path*
-  (e.g. `~/klipper_configs`).
+  (default `~/printer_data/config`, the layout KIAUH creates).
 - **Plugin data folder**: `<octoprint data>/data/klipper/`. Backups are
   stored here in subfolders:
   - `archive/` — previous versions of config files (created automatically
@@ -575,9 +575,9 @@ Example Response (abridged):
       "environment": { "octoprint_version": "2.0.0rc6", "is_linux": true },
       "klipper": { "path": "~/klipper/", "installed": true },
       "config": {
-        "config_path": "~/klipper_configs",
+        "config_path": "~/printer_data/config",
         "config_path_exists": true,
-        "baseconfig": "~/printer.cfg",
+        "baseconfig": "~/printer_data/config/printer.cfg",
         "baseconfig_exists": true,
         "tree": ["printer.cfg", "mcu.cfg"],
         "missing_includes": [],
