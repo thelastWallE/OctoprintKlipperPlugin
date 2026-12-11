@@ -6,11 +6,29 @@
   </div>
   <div class="modal-body">
     <div class="control-group">
-      <div class="control-label">{{ _('Heater / Extruder Name (from config file)') }}</div>
+      <div class="control-label">{{ _('Heater / Extruder') }}</div>
       <div class="controls">
+        <!-- ko if: heaters().length && !manualEntry() -->
+        <div class="klipper-pid-heater-row">
+          <select class="input-block-level"
+            data-bind="options: heaters, optionsText: 'name', optionsValue: 'name', value: heaterName, event: { change: onHeaterSelect }"></select>
+          <a href="#" class="klipper-pid-manual-link"
+            data-bind="click: function () { manualEntry(true); return false; }">{{ _('Enter name manually') }}</a>
+        </div>
+        <!-- /ko -->
+        <!-- ko if: !heaters().length || manualEntry() -->
         <div class="input-append klipper-w-100">
-          <input type="text" class="input-block-level" data-bind="value: heaterName">
+          <input type="text" class="input-block-level"
+            data-bind="value: heaterName, valueUpdate: 'afterkeydown'">
           <span class="add-on">{{ _('name') }}</span>
+        </div>
+        <!-- ko if: heaters().length -->
+        <a href="#" class="klipper-pid-manual-link"
+          data-bind="click: function () { manualEntry(false); return false; }">{{ _('Use detected list') }}</a>
+        <!-- /ko -->
+        <!-- /ko -->
+        <div class="help-block" data-bind="visible: !heaters().length">
+          {{ _('No heaters or extruders were found in the config file. Enter a name manually.') }}
         </div>
       </div>
     </div>
@@ -18,7 +36,8 @@
       <div class="control-label">{{ _('Target Temperature') }}</div>
       <div class="controls">
         <div class="input-append klipper-w-100">
-          <input type="text" class="input-block-level" data-bind="value: targetTemperature">
+          <input type="text" class="input-block-level"
+            data-bind="value: targetTemperature, event: { change: markTargetTouched }">
           <span class="add-on">°C</span>
         </div>
       </div>
@@ -26,7 +45,9 @@
     <div class="control-label">{{ _('The result of the tuning cycle is reported in the message log.') }}</div>
     <div class="control-group">
       <div class="controls">
-        <button class="btn btn-block" data-bind="click: startTuning" data-dismiss="modal"><i class="icon-fire"></i>
+        <button class="btn btn-block"
+          data-bind="click: startTuning, enable: heaterName() && targetTemperature()" data-dismiss="modal"><i
+            class="icon-fire"></i>
           {{ _('Start Tuning') }}</button>
       </div>
     </div>

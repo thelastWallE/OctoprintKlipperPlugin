@@ -1770,23 +1770,35 @@ msgid "PID Tuning"
 msgstr "Ajuste de PID"
 
 #: octoprint_klipper/templates/klipper_pid_tuning_dialog.jinja2:9
-msgid "Heater / Extruder Name (from config file)"
-msgstr "Nombre del calentador / extrusor (del archivo de configuración)"
+msgid "Heater / Extruder"
+msgstr "Calentador / Extrusor"
 
-#: octoprint_klipper/templates/klipper_pid_tuning_dialog.jinja2:13
+#: octoprint_klipper/templates/klipper_pid_tuning_dialog.jinja2:16
+msgid "Enter name manually"
+msgstr "Introducir nombre manualmente"
+
+#: octoprint_klipper/templates/klipper_pid_tuning_dialog.jinja2:23
 #: octoprint_klipper/templates/klipper_settings_dialog.jinja2:775
 msgid "name"
 msgstr "nombre"
 
-#: octoprint_klipper/templates/klipper_pid_tuning_dialog.jinja2:18
+#: octoprint_klipper/templates/klipper_pid_tuning_dialog.jinja2:27
+msgid "Use detected list"
+msgstr "Usar lista detectada"
+
+#: octoprint_klipper/templates/klipper_pid_tuning_dialog.jinja2:31
+msgid "No heaters or extruders were found in the config file. Enter a name manually."
+msgstr "No se encontraron calentadores ni extrusores en el archivo de configuración. Introduce el nombre manualmente."
+
+#: octoprint_klipper/templates/klipper_pid_tuning_dialog.jinja2:36
 msgid "Target Temperature"
 msgstr "Temperatura objetivo"
 
-#: octoprint_klipper/templates/klipper_pid_tuning_dialog.jinja2:26
+#: octoprint_klipper/templates/klipper_pid_tuning_dialog.jinja2:45
 msgid "The result of the tuning cycle is reported in the message log."
-msgstr "El resultado del ciclo de ajuste se informa en el registro de mensajes."
+msgstr "El resultado del ciclo de ajuste se muestra en el registro de mensajes."
 
-#: octoprint_klipper/templates/klipper_pid_tuning_dialog.jinja2:30
+#: octoprint_klipper/templates/klipper_pid_tuning_dialog.jinja2:51
 msgid "Start Tuning"
 msgstr "Iniciar ajuste"
 

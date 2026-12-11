@@ -646,6 +646,38 @@ An unknown action or an invalid value returns:
 
 ---
 
+## PID Tuning Endpoints
+
+These back the PID Tuning dialog.
+
+### Endpoint: `plugin/klipper/getHeaters`
+
+Method: POST
+
+Returns the PID-tunable heaters defined in the resolved Klipper config tree
+(`printer.cfg` and every file it includes). `name` is the value to pass as
+`HEATER=` to `PID_CALIBRATE`; `kind` is `extruder`, `bed` or `generic`.
+
+Request Body:
+
+    {
+      "command": "getHeaters"
+    }
+
+Example Response:
+
+    {
+      "heaters": [
+        { "name": "extruder", "kind": "extruder" },
+        { "name": "heater_bed", "kind": "bed" },
+        { "name": "chamber", "kind": "generic" }
+      ],
+      "baseconfig": "~/printer_data/config/printer.cfg",
+      "exists": true
+    }
+
+---
+
 ## Download Endpoints
 
 These are served by Tornado `LargeResponseHandler` routes and require the

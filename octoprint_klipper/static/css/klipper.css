@@ -1484,6 +1484,27 @@ div.settings_plugin_klipper div#macros label.control-label {
   width: auto;
 }
 
+/* PID tuning: the detected-heater drop-down and the manual-entry link share
+   one row, with the select taking the remaining width. */
+#klipper_pid_tuning_dialog .klipper-pid-heater-row {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+#klipper_pid_tuning_dialog .klipper-pid-heater-row select {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: auto;
+}
+
+#klipper_pid_tuning_dialog .klipper-pid-manual-link {
+  flex: 0 0 auto;
+  display: inline-block;
+  margin: 0 0 0 8px;
+  white-space: nowrap;
+}
+
 /* Spinner for the "Check for Update" refresh icon */
 .klipper-spin {
   display: inline-block;

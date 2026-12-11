@@ -344,6 +344,31 @@ def iter_config_tree(baseconfig_path):
     yield from _walk(baseconfig_path)
 
 
+def iter_section_names(baseconfig_path):
+    """Yield every config section name in include-expanded order.
+
+    ``[include ...]`` directives are followed by :func:`iter_config_tree`, so
+    sections defined in included files are yielded too. ``[include ...]``
+    directives themselves are not returned as sections.
+
+    Args:
+        baseconfig_path (str): absolute path to the base config (printer.cfg).
+
+    Yields:
+        str: section name without the surrounding brackets, e.g.
+        ``"extruder"`` or ``"heater_generic chamber"``.
+    """
+    for _path, content in iter_config_tree(baseconfig_path):
+        for _line_no, line in _iter_config_lines(content):
+            if _INCLUDE_RE.match(line):
+                continue
+            match = _SECTION_RE.match(line)
+            if match:
+                name = match.group(1).strip()
+                if name:
+                    yield name
+
+
 def parse_macros(baseconfig_path):
     """Parse all gcode macros from a Klipper config tree.
 
