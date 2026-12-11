@@ -1,4 +1,5 @@
 v0.5.0
+2026-12-11: every missing section in the Setup Wizard's "Required sections" step links to its own Klipper Config_Reference anchor (e.g. [virtual_sdcard] opens .../Config_Reference.html#virtual_sdcard), and the step links the reference as a whole
 2026-12-09: OctoKlipper now defaults to Klipper's own config directory (~/printer_data/config, base config .../printer.cfg), so a fresh install points at the files Klipper actually reads
 2026-12-09: the Moonraker Connector warning appears on every page load again (it stayed away after the first display, because the shown state was remembered in the browser), while still only showing once per load
 2026-12-09: the OctoKlipper log shows the macro with the values you entered, e.g. "19:39:03 Execute Macro: M600 X=0 Y=0 Z=50", so the tab and "Copy all" record what was actually run (the copied log also no longer has a "null:" prefix)
