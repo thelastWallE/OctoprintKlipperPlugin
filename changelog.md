@@ -1,4 +1,5 @@
 v0.5.0
+2026-12-11: the default macros now include a "Home" button that homes the printer with G28
 2026-12-11: saving the Klipper service file works on Python 3.15 — the removed glob.glob1() call is replaced with a directory listing, so archiving the previous service file no longer fails (and the oldest backup is now the one deleted)
 2026-12-11: every missing section in the Setup Wizard's "Required sections" step links to its own Klipper Config_Reference anchor (e.g. [virtual_sdcard] opens .../Config_Reference.html#virtual_sdcard), and the step links the reference as a whole
 2026-12-09: OctoKlipper now defaults to Klipper's own config directory (~/printer_data/config, base config .../printer.cfg), so a fresh install points at the files Klipper actually reads
