@@ -21,6 +21,7 @@ OctoKlipper.egg-info
 
 .ai-plans
 .opencode
+.openchamber
 AGENTS.md
 scripts
 docs/install.md
