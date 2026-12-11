@@ -449,7 +449,16 @@ class KlipperPlugin(
                     buttonColor="",
                     buttonStyle="",
                     group="",
-                )
+                ),
+                dict(
+                    name="Home",
+                    macro="G28",
+                    sidebar=True,
+                    tab=True,
+                    buttonColor="",
+                    buttonStyle="",
+                    group="",
+                ),
             ],
             # Per-macro display preferences for the macros parsed out of
             # printer.cfg (and its [include]d files). Keyed by the parsed

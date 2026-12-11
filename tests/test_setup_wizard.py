@@ -158,6 +158,12 @@ class TestCheckRequiredSections:
             assert entry["reason"]
             assert entry["docs"].startswith("https://")
 
+    def test_docs_link_to_the_section_anchor(self):
+        """Each section links to its own Config_Reference anchor."""
+        result = SetupWizard.check_required_sections({})
+        for entry in result:
+            assert entry["docs"].endswith("#" + entry["section"])
+
     def test_errors_sort_before_warnings(self):
         result = SetupWizard.check_required_sections({})
         severities = [e["severity"] for e in result]

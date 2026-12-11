@@ -39,7 +39,9 @@
             <ul class="klipper-wizard-items">
                 <!-- ko foreach: items -->
                 <li data-bind="css: 'klipper-wizard-item-' + severity">
-                    <code data-bind="text: label"></code>
+                    <!-- The label and its ko blocks stay on one line: whitespace
+                         inside <code> renders inside the code block's background. -->
+                    <code><!-- ko if: docs --><a data-bind="attr: { href: docs }" target="_blank" rel="noopener"><span data-bind="text: label"></span></a><!-- /ko --><!-- ko ifnot: docs --><span data-bind="text: label"></span><!-- /ko --></code>
                     <span data-bind="text: text"></span>
                 </li>
                 <!-- /ko -->

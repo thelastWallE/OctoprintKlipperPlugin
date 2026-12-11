@@ -1,20 +1,46 @@
 """Tests for octoprint_klipper.utils.servicefile."""
 
+from unittest import mock
+
+import pytest
+
 from octoprint_klipper.utils import servicefile
 
 
+@pytest.fixture
+def data_dir(plugin_self, tmp_path):
+    """Point the plugin at a temp data folder and return that folder."""
+    path = tmp_path / "data"
+    path.mkdir()
+    plugin_self.get_plugin_data_folder.return_value = str(path)
+    return path
+
+
+@pytest.fixture
+def dest(tmp_path):
+    """The deployed service file, holding the previous content."""
+    path = tmp_path / "etc" / "default" / "klipper"
+    path.parent.mkdir(parents=True)
+    path.write_text("[Service]\nExecStart=old\n", encoding="utf-8")
+    return path
+
+
+@pytest.fixture
+def source_file(tmp_path):
+    path = tmp_path / "klipper.service"
+    path.write_text("[Service]\n", encoding="utf-8")
+    return path
+
+
+@pytest.fixture
+def backup_file(tmp_path):
+    path = tmp_path / "Servicefile_2026-01-01_00-00-00.bak"
+    path.write_text("[Service]\nExecStart=restored\n", encoding="utf-8")
+    return path
+
+
 class TestSaveServicefile:
-    def test_save_writes_current_and_deploys(self, plugin_self, tmp_path):
-        from unittest import mock
-
-        data_dir = tmp_path / "data"
-        data_dir.mkdir()
-        plugin_self.get_plugin_data_folder.return_value = str(data_dir)
-
-        dest = tmp_path / "etc" / "default" / "klipper"
-        dest.parent.mkdir(parents=True)
-        dest.write_text("[Service]\nExecStart=old\n", encoding="utf-8")
-
+    def test_save_writes_current_and_deploys(self, plugin_self, data_dir, dest):
         new_content = "[Service]\nExecStart=new\n"
         with mock.patch(
             "octoprint_klipper.utils.extra.execute_command",
@@ -31,17 +57,7 @@ class TestSaveServicefile:
         deploy_cmd = mock_exec.call_args[0][1]
         assert "sudo -n cp -T" in deploy_cmd
 
-    def test_save_archives_previous_on_second_save(self, plugin_self, tmp_path):
-        from unittest import mock
-
-        data_dir = tmp_path / "data"
-        data_dir.mkdir()
-        plugin_self.get_plugin_data_folder.return_value = str(data_dir)
-
-        dest = tmp_path / "etc" / "default" / "klipper"
-        dest.parent.mkdir(parents=True)
-        dest.write_text("[Service]\nExecStart=old\n", encoding="utf-8")
-
+    def test_save_archives_previous_on_second_save(self, plugin_self, data_dir, dest):
         with mock.patch(
             "octoprint_klipper.utils.extra.execute_command",
             return_value=("", True),
@@ -68,18 +84,8 @@ class TestSaveServicefile:
         ) == "[Service]\nExecStart=second\n"
 
     def test_save_returns_password_required_when_not_cached(
-        self, plugin_self, tmp_path
+        self, plugin_self, data_dir, dest
     ):
-        from unittest import mock
-
-        data_dir = tmp_path / "data"
-        data_dir.mkdir()
-        plugin_self.get_plugin_data_folder.return_value = str(data_dir)
-
-        dest = tmp_path / "etc" / "default" / "klipper"
-        dest.parent.mkdir(parents=True)
-        dest.write_text("[Service]\nExecStart=old\n", encoding="utf-8")
-
         with mock.patch(
             "octoprint_klipper.utils.extra.execute_command",
             return_value=("sudo: a password is required", False),
@@ -89,17 +95,9 @@ class TestSaveServicefile:
             )
         assert result["status"] == "password_required"
 
-    def test_save_deploys_with_password_when_not_cached(self, plugin_self, tmp_path):
-        from unittest import mock
-
-        data_dir = tmp_path / "data"
-        data_dir.mkdir()
-        plugin_self.get_plugin_data_folder.return_value = str(data_dir)
-
-        dest = tmp_path / "etc" / "default" / "klipper"
-        dest.parent.mkdir(parents=True)
-        dest.write_text("[Service]\nExecStart=old\n", encoding="utf-8")
-
+    def test_save_deploys_with_password_when_not_cached(
+        self, plugin_self, data_dir, dest
+    ):
         # first sudo -n cp fails (not cached), then sudo -S -v caches, then retry succeeds
         with mock.patch(
             "octoprint_klipper.utils.extra.execute_command",
@@ -121,16 +119,9 @@ class TestSaveServicefile:
 
 
 class TestCopyServicefileToBackup:
-    def test_backup_goes_to_archive(self, plugin_self, tmp_path):
-        data_dir = tmp_path / "data"
-        data_dir.mkdir()
-        plugin_self.get_plugin_data_folder.return_value = str(data_dir)
-
-        source = tmp_path / "klipper.service"
-        source.write_text("[Service]\n", encoding="utf-8")
-
+    def test_backup_goes_to_archive(self, plugin_self, data_dir, source_file):
         success, error = servicefile.copy_servicefile_to_backup(
-            plugin_self, str(source)
+            plugin_self, str(source_file)
         )
         assert success is True
         assert error is None
@@ -140,16 +131,9 @@ class TestCopyServicefileToBackup:
 
 
 class TestCopyServicefileToCurrent:
-    def test_current_goes_to_current_folder(self, plugin_self, tmp_path):
-        data_dir = tmp_path / "data"
-        data_dir.mkdir()
-        plugin_self.get_plugin_data_folder.return_value = str(data_dir)
-
-        source = tmp_path / "klipper.service"
-        source.write_text("[Service]\n", encoding="utf-8")
-
+    def test_current_goes_to_current_folder(self, plugin_self, data_dir, source_file):
         success, error = servicefile.copy_servicefile_to_current(
-            plugin_self, str(source)
+            plugin_self, str(source_file)
         )
         assert success is True
         assert error is None
@@ -159,21 +143,12 @@ class TestCopyServicefileToCurrent:
 
 
 class TestRestoreServicefile:
-    def test_restore_deploys_backup(self, plugin_self, tmp_path):
-        from unittest import mock
-
-        data_dir = tmp_path / "data"
-        data_dir.mkdir()
-        plugin_self.get_plugin_data_folder.return_value = str(data_dir)
-
-        source = tmp_path / "Servicefile_2026-01-01_00-00-00.bak"
-        source.write_text("[Service]\nExecStart=restored\n", encoding="utf-8")
-
+    def test_restore_deploys_backup(self, plugin_self, data_dir, backup_file):
         with mock.patch(
             "octoprint_klipper.utils.extra.execute_command",
             return_value=("", True),
         ) as mock_exec:
-            result = servicefile.restore_servicefile(plugin_self, str(source))
+            result = servicefile.restore_servicefile(plugin_self, str(backup_file))
         assert result["status"] == "success"
         # current holds the restored content
         assert (data_dir / "current" / "servicefile" / "klipper.service").read_text(
@@ -185,34 +160,18 @@ class TestRestoreServicefile:
         assert "sudo -n cp -T" in deploy_cmd
 
     def test_restore_returns_password_required_when_not_cached(
-        self, plugin_self, tmp_path
+        self, plugin_self, data_dir, backup_file
     ):
-        from unittest import mock
-
-        data_dir = tmp_path / "data"
-        data_dir.mkdir()
-        plugin_self.get_plugin_data_folder.return_value = str(data_dir)
-
-        source = tmp_path / "Servicefile_2026-01-01_00-00-00.bak"
-        source.write_text("[Service]\nExecStart=restored\n", encoding="utf-8")
-
         with mock.patch(
             "octoprint_klipper.utils.extra.execute_command",
             return_value=("sudo: a password is required", False),
         ):
-            result = servicefile.restore_servicefile(plugin_self, str(source))
+            result = servicefile.restore_servicefile(plugin_self, str(backup_file))
         assert result["status"] == "password_required"
 
-    def test_restore_deploys_with_password_when_not_cached(self, plugin_self, tmp_path):
-        from unittest import mock
-
-        data_dir = tmp_path / "data"
-        data_dir.mkdir()
-        plugin_self.get_plugin_data_folder.return_value = str(data_dir)
-
-        source = tmp_path / "Servicefile_2026-01-01_00-00-00.bak"
-        source.write_text("[Service]\nExecStart=restored\n", encoding="utf-8")
-
+    def test_restore_deploys_with_password_when_not_cached(
+        self, plugin_self, data_dir, backup_file
+    ):
         with mock.patch(
             "octoprint_klipper.utils.extra.execute_command",
             side_effect=[("sudo: a password is required", False), ("", True)],
@@ -221,7 +180,7 @@ class TestRestoreServicefile:
             return_value=True,
         ) as mock_stream:
             result = servicefile.restore_servicefile(
-                plugin_self, str(source), sudo_password="secret"
+                plugin_self, str(backup_file), sudo_password="secret"
             )
         assert result["status"] == "success"
         # sudo -S -v was called with the password on stdin

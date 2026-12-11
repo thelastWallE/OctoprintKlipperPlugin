@@ -42,9 +42,9 @@ or install manually using this URL / zip:
 
 OctoPrint will inform you when a new version of this plugin becomes available.
 
-See [RELEASE_NOTES.md](RELEASE_NOTES.md) for the latest release summary and
-[docs/release_note_0.5.0.md](docs/release_note_0.5.0.md) for the 0.5.0 release
-notes.
+See [RELEASE_NOTES.md](RELEASE_NOTES.md) for the latest release summary and the
+[GitHub releases](https://github.com/thelastWallE/OctoprintKlipperPlugin/releases)
+for the individual release notes.
 
 ## Configuration
 

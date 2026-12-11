@@ -177,7 +177,13 @@ $(function () {
       );
       // items must stay an observableArray: the template calls items().length.
       // _.extend would otherwise replace it with the plain array from `extra`.
-      result.items = ko.observableArray(extra.items || []);
+      // Every item also gets `docs: null`: the template binds `if: docs`, and
+      // a missing property is a ReferenceError in a Knockout binding.
+      result.items = ko.observableArray(
+        _.map(extra.items || [], function (item) {
+          return _.extend({ docs: null }, item);
+        }),
+      );
       return result;
     };
 
@@ -320,6 +326,9 @@ $(function () {
               })
             : gettext("All recommended sections are present."),
           {
+            // Each missing section links to its own anchor; the general page
+            // covers the ones a reviewer wants to read around that section.
+            docs: missing.length ? "https://www.klipper3d.org/Config_Reference.html" : null,
             items: _.map(missing, function (e) {
               return {
                 severity: e.severity,

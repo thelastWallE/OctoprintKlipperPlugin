@@ -21,9 +21,11 @@ OctoKlipper.egg-info
 
 .ai-plans
 .opencode
+.openchamber
 AGENTS.md
 scripts
 docs/install.md
+docs/release_notes/
 build_zip.py
 
 # Playwright MCP browser-test artifacts

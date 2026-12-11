@@ -22,7 +22,12 @@ Open it from **Settings → OctoKlipper → Basic → Run Setup Wizard**.
 | 10 | Optional: Moonraker (experimental) | Whether the Moonraker Connector is installed |
 
 Each step shows a status (`OK`, `Warning`, `Problem`, `Info`, `Skipped`), a short
-explanation, and a link to the relevant Klipper documentation.
+explanation, and a link to the relevant Klipper documentation. In the
+**Required sections** step each missing section name is itself a link to that
+section's anchor in Klipper's
+[Config Reference](https://www.klipper3d.org/Config_Reference.html), e.g.
+`[virtual_sdcard]` opens
+<https://www.klipper3d.org/Config_Reference.html#virtual_sdcard>.
 
 ## The Klipper host check
 
