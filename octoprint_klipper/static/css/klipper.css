@@ -152,10 +152,6 @@ ul#klipper-settings {
   resize: none;
 }
 
-.octoklipper-donate {
-  float: left;
-}
-
 .klipper-copyicon {
   position: absolute;
   top: 2.3em;
@@ -241,15 +237,11 @@ ul#klipper-settings {
   padding: 10px 0;
 }
 
-/* "OctoPrint settings", "Reset all settings" and "Donate" sit on the left. */
+/* "OctoPrint settings" and "Reset all settings" sit on the left. */
 #klipper_settings_dialog .klipper-settings-footer-tools {
   display: flex;
   align-items: center;
   gap: 6px;
-}
-
-#klipper_settings_dialog .klipper-settings-footer-tools .octoklipper-donate {
-  float: none;
 }
 
 /* OctoPrint's plugin pane only holds the launcher now. */
