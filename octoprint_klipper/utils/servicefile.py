@@ -1,6 +1,5 @@
 # -*- coding: utf-8 -*-
 import datetime
-import glob
 import io
 import os
 import re
@@ -161,7 +160,11 @@ def copy_servicefile_to_backup(self, source):
     )
     if source == servicefile_bak_path:
         return False, "Source and destination are the same"
-    backups_list = glob.glob1(servicefile_bak_path, "Servicefile*")
+    backups_list = sorted(
+        name
+        for name in os.listdir(servicefile_bak_path)
+        if name.startswith("Servicefile")
+    )
     if len(backups_list) >= 5:
         logger.log_debug(
             self,
