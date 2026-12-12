@@ -344,10 +344,13 @@ OctoKlipper therefore listens to both paths:
   logs. It is registered once in `on_after_startup` on the printer wrapper
   (`Printer.register_callback`) and removed in `on_shutdown`; the wrapper keeps
   its callbacks across reconnects, so no re-registration is needed.
-  `handle_printer_log_line()` drops the connector's own prefixes
-  (`SetupWizard.strip_connector_log_prefix`: `<<< ` for responses, `>>> ` for
-  sent commands, `... ` for the continuation of a multi-line entry) and feeds
-  the line into the same `_handle_response_line()` the serial hook uses.
+  `handle_printer_log_line()` asks `SetupWizard.connector_log_line()` for the
+  line's direction and drops the prefix: `<<< ` is a printer response and goes
+  through `_handle_response_line()`, `>>> ` is a command the user sent and goes
+  through `_handle_sent_line()` (the same handling as the
+  `octoprint.comm.protocol.gcode.sent` hook, which only the serial connector
+  runs — without it `SAVE_CONFIG` would never be noticed over a connector), and
+  `... ` continues a multi-line entry and is treated as a response.
 
 Serial lines are ignored in the callback because the hook already parsed them —
 otherwise every message would appear twice in the OctoKlipper log. The guard
