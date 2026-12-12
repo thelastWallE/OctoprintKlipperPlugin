@@ -19,7 +19,7 @@ v0.5.0
 2026-12-07: the Klipper serial port is stored as an absolute path (OctoPrint cannot resolve "~"), existing settings are converted on startup and the Setup Wizard offers "Use absolute path"
 2026-12-07: the Setup Wizard no longer reports klippy.serial as missing while Klipper is stopped — the link to the running pty is a warning with its target, and ports of a KIAUH install in another user's home are offered via "Use detected port"
 2026-12-07: the Moonraker Connector warning in the Setup Wizard and the startup notice name the installed version and link to the connector's documentation; the notice now really appears in the web UI, on any page
-2026-12-03: OctoKlipper reports when the printer's responses cannot reach it and names the features that do not work there; the Setup Wizard skips "Connect & verify" for connectors it has not been verified with
+2026-12-03: OctoKlipper reads the printer's responses over any connector, so the Setup Wizard's "Connect & verify" step works there too
 2026-11-28: editor highlighting: gcode bodies in gcode: blocks follow gcode rules, section names are only coloured inside their brackets, and values such as "sensor_type: ATC Semitec 104GT-2" stay one value
 2026-11-28: the Setup Wizard now detects an installed Moonraker Connector reliably (it was always reported as not installed)
 

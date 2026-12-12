@@ -318,28 +318,31 @@ monitor but never reaches a plugin hook.
 
 OctoKlipper therefore listens to both paths:
 
-* `on_parse_gcode` is the serial connector's received hook (unchanged).
+* `on_parse_gcode` is the serial connector's received hook (unchanged) — it
+  hands over the exact raw line and only real responses.
 * `KlipperPrinterCallback.on_printer_add_log` receives everything a connector
   logs. It is registered once in `on_after_startup` on the printer wrapper
   (`Printer.register_callback`) and removed in `on_shutdown`; the wrapper keeps
   its callbacks across reconnects, so no re-registration is needed.
-  `handle_printer_log_line()` drops the connector's own `<<<` / `>>>` prefixes
-  (`SetupWizard.strip_connector_log_prefix`) and feeds the line into the same
-  `_handle_response_line()` the serial hook uses. Serial lines are ignored there
-  because the hook already parsed them — otherwise every message would appear
-  twice in the OctoKlipper log.
+  `handle_printer_log_line()` drops the connector's own prefixes
+  (`SetupWizard.strip_connector_log_prefix`: `<<< ` for responses, `>>> ` for
+  sent commands, `... ` for the continuation of a multi-line entry) and feeds
+  the line into the same `_handle_response_line()` the serial hook uses.
 
-`SetupWizard.RESPONSE_CONNECTORS` lists the verified connectors (`serial`,
-`moonraker`); `connector_reads_responses()` / `connector_response_warning()`
-decide whether a connector delivers responses. The wizard state carries
-`connection.responses_available`, so **Connect & verify** is skipped with an
-explanatory text for any connector that is not verified. When the plugin
-connects through such a connector (`_notify_about_connector_responses`, called
-from the `Connected` event) it logs the limitation and shows a one-off notice
-naming the affected features (macro responses, probe and SAVE_CONFIG messages,
-PID tuning) and pointing at the issue tracker.
+Serial lines are ignored in the callback because the hook already parsed them —
+otherwise every message would appear twice in the OctoKlipper log. The guard
+reads `Printer.connection_state["connector"]`, which is `serial` for the serial
+connector (`ConnectedSerialPrinter.connector`) and e.g. `moonraker` for the
+connector plugin.
 
-The `Connected` handler no longer assumes a serial payload: only the serial
+Because *every* connector reaches OctoKlipper this way (the serial connector
+also logs `<<< ` / `>>> `, verified in OctoPrint 2.0.3), there is no such thing
+as a connector whose responses never arrive: **Connect & verify** always runs,
+and there is no per-connector warning. The serial hook is kept because the log
+line is `sanitize_ascii()`-cleaned (non-ASCII becomes `?`, trailing blanks are
+stripped) and also carries terminal chatter such as `Changing monitoring state`.
+
+The `Connected` handler does not assume a serial payload: only the serial
 connector reports `baudrate`, while Moonraker reports `host`/`port` instead.
 
 Detection uses the plugin **identifier** `moonraker_connector`, which is the

@@ -117,7 +117,6 @@ class KlipperPlugin(
         self._get_throttled = lambda: False
         self._install_task = None
         self._moonraker_info = None
-        self._connector_warning = None
         self._printer_callback = None
 
     # -- Startup Plugin
@@ -395,30 +394,6 @@ class KlipperPlugin(
                 "subtype": "notice",
                 "title": gettext("Moonraker Connector"),
                 "payload": notice,
-            },
-        )
-
-    def _notify_about_connector_responses(self, connector):
-        """Tell the user when the active connector hides printer responses.
-
-        The serial connector delivers its lines through OctoPrint's gcode
-        protocol hooks, every other connector has to log them (which
-        ``handle_printer_log_line`` picks up). This only fires for a connector
-        that does neither.
-        """
-        warning = SetupWizard.connector_response_warning(connector)
-        if not warning or warning == self._connector_warning:
-            return
-
-        self._connector_warning = warning
-        self._logger.warning(warning)
-        # The text is built in the client from this connector name: events fire
-        # outside a request, where gettext would only ever return English.
-        self._plugin_manager.send_plugin_message(
-            self._identifier,
-            {
-                "type": "ConnectorWarning",
-                "connector": connector,
             },
         )
 
@@ -804,9 +779,7 @@ class KlipperPlugin(
                 "Klipper: Connected to host via {}".format(connection),
                 only_logging=False,
             )
-            self._notify_about_connector_responses(payload.get("connector"))
         elif event == "Disconnected":
-            self._connector_warning = None
             logger.log_info(self, "Klipper: Disconnected from host", only_logging=False)
 
         elif event == "Error":
@@ -1166,7 +1139,6 @@ class KlipperPlugin(
                     ["connection", "replace_connection_panel"]
                 ),
                 connector=connector,
-                responses_available=SetupWizard.connector_reads_responses(connector),
             ),
             moonraker=SetupWizard.check_moonraker(moonraker_info),
             expected_status_error=SetupWizard.EXPECTED_STATUS_ERROR,

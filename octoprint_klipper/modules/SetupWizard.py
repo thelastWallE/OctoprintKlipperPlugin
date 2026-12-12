@@ -148,12 +148,11 @@ MOONRAKER_CONNECTOR_ID = "moonraker_connector"
 MOONRAKER_CONNECTOR_NAME = "moonraker"
 MOONRAKER_DEFAULT_PORT = 7125
 
-# Connectors whose printer responses reach OctoPrint's gcode protocol hooks.
-# OctoPrint fires those hooks in the serial connector's MachineCom only; other
-# connectors have to log their gcode instead, which OctoKlipper picks up through
-# PrinterCallback.on_printer_add_log (see KlipperPlugin.handle_printer_log_line).
+# The serial connector is the one whose lines OctoKlipper already reads through
+# OctoPrint's gcode received hook. Every other connector has to log instead;
+# OctoKlipper picks that up through PrinterCallback.on_printer_add_log (see
+# KlipperPlugin.handle_printer_log_line).
 SERIAL_CONNECTOR = "serial"
-RESPONSE_CONNECTORS = (SERIAL_CONNECTOR, MOONRAKER_CONNECTOR_NAME)
 
 # Latest release of the connector (github.com/OctoPrint/
 # OctoPrint-MoonrakerConnector). Only used in the warning when the connector is
@@ -213,34 +212,6 @@ def moonraker_startup_notice(plugin_info):
         "instead of the serial port. The connector is still under development, "
         "so both plugins may still show rough edges."
     ) % {"version": info["version"] or gettext("unknown version")}
-
-
-def connector_reads_responses(connector):
-    """True when OctoKlipper is verified to see printer responses.
-
-    ``None`` means nothing is configured yet, where OctoPrint defaults to the
-    serial connector. The serial connector delivers through OctoPrint's gcode
-    received hook, the Moonraker Connector through its printer log; an unknown
-    connector is reported as unverified instead of being assumed to work.
-    """
-    return connector is None or connector in RESPONSE_CONNECTORS
-
-
-def connector_response_warning(connector):
-    """A note for connectors whose printer responses OctoKlipper cannot read.
-
-    ``None`` for the serial and the Moonraker connector, the ones verified to
-    hand their lines to OctoKlipper.
-    """
-    if connector_reads_responses(connector):
-        return None
-    return gettext(
-        "OctoKlipper has not been verified with the %(connector)s connector, so "
-        "printer responses may not reach it. Features that rely on console "
-        "output (macro responses, probe and SAVE_CONFIG messages, PID tuning) "
-        "will not work if they do not. Please report your experience over the "
-        "OctoKlipper issue tracker."
-    ) % {"connector": connector}
 
 
 def strip_connector_log_prefix(line):

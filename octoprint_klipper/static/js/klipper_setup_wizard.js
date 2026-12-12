@@ -462,31 +462,19 @@ $(function () {
         ),
       );
 
-      // 8. Connect & verify. Skipped for connectors whose responses never reach
-      // OctoKlipper: OctoPrint only fires the gcode protocol hooks for the
-      // serial connector, so sending "status" would not be verifiable there.
-      if (s.connection.responses_available === false) {
-        steps.push(
-          step(
-            "skipped",
-            gettext("Connect & verify"),
-            gettext(
-              "Printer responses are not available over this connector, so OctoKlipper cannot verify the connection or parse console output.",
-            ),
+      // 8. Connect & verify. Responses reach OctoKlipper over every connector
+      // (serial through the gcode received hook, other connectors through their
+      // printer log), so "status" is always verifiable here.
+      steps.push(
+        step(
+          "info",
+          gettext("Connect & verify"),
+          gettext(
+            'Click "Connect & send status" to connect (if needed) and send "status" automatically. An error about the config file is the expected result.',
           ),
-        );
-      } else {
-        steps.push(
-          step(
-            "info",
-            gettext("Connect & verify"),
-            gettext(
-              'Click "Connect & send status" to connect (if needed) and send "status" automatically. An error about the config file is the expected result.',
-            ),
-            { expectedError: s.expected_status_error, isConnectVerify: true },
-          ),
-        );
-      }
+          { expectedError: s.expected_status_error, isConnectVerify: true },
+        ),
+      );
 
       // 9. Slicer
       steps.push(

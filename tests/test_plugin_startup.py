@@ -5,6 +5,7 @@ reports it once at startup instead of leaving the user with a connection panel
 that no longer works.
 """
 import os
+from unittest import mock
 
 from octoprint_klipper import KlipperPlugin
 
@@ -76,50 +77,25 @@ def test_template_vars_expose_the_notice(plugin_self):
 
 def test_connected_event_handles_a_payload_without_baudrate(plugin_self):
     """The Moonraker Connector reports host/port, not a serial baudrate."""
+    with mock.patch("octoprint_klipper.logger.log_info") as log_info:
+        KlipperPlugin.on_event(
+            plugin_self,
+            "Connected",
+            {
+                "connector": "moonraker",
+                "host": "10.0.0.5",
+                "port": 7125,
+                "apikey": True,
+            },
+        )
+
+    assert "10.0.0.5:7125" in log_info.call_args.args[1]
+
+
+def test_connected_event_sends_no_connector_warning(plugin_self):
+    """Every connector logs its gcode, so no connector is unverified."""
     KlipperPlugin.on_event(
-        plugin_self,
-        "Connected",
-        {"connector": "moonraker", "host": "10.0.0.5", "port": 7125, "apikey": True},
+        plugin_self, "Connected", {"connector": "mystery", "host": "h", "port": 1}
     )
 
-    plugin_self._notify_about_connector_responses.assert_called_once_with("moonraker")
-
-
-def test_no_response_warning_for_the_serial_connector(plugin_self):
-    plugin_self._connector_warning = None
-
-    KlipperPlugin._notify_about_connector_responses(plugin_self, "serial")
-
     plugin_self._plugin_manager.send_plugin_message.assert_not_called()
-
-
-def test_no_response_warning_for_the_moonraker_connector(plugin_self):
-    """OctoKlipper reads its responses from the connector's printer log."""
-    plugin_self._connector_warning = None
-
-    KlipperPlugin._notify_about_connector_responses(plugin_self, "moonraker")
-
-    plugin_self._plugin_manager.send_plugin_message.assert_not_called()
-
-
-def test_response_warning_is_sent_for_unknown_connectors(plugin_self):
-    plugin_self._identifier = "klipper"
-    plugin_self._connector_warning = None
-
-    KlipperPlugin._notify_about_connector_responses(plugin_self, "mystery")
-
-    plugin_id, data = plugin_self._plugin_manager.send_plugin_message.call_args.args
-    assert plugin_id == "klipper"
-    assert data["type"] == "ConnectorWarning"
-    assert data["connector"] == "mystery"
-    assert "mystery" in plugin_self._connector_warning
-
-
-def test_response_warning_is_not_repeated(plugin_self):
-    plugin_self._identifier = "klipper"
-    plugin_self._connector_warning = None
-
-    KlipperPlugin._notify_about_connector_responses(plugin_self, "mystery")
-    KlipperPlugin._notify_about_connector_responses(plugin_self, "mystery")
-
-    plugin_self._plugin_manager.send_plugin_message.assert_called_once()

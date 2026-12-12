@@ -1118,21 +1118,6 @@ $(function () {
           case "PopUp":
             self.showPopUp(data.subtype, data.title, data.payload, hide);
             break;
-          case "ConnectorWarning":
-            // Built here rather than in the backend: connection events fire
-            // outside a request, where gettext only returns English.
-            self.showPopUp(
-              "notice",
-              gettext("Printer responses unverified"),
-              _.sprintf(
-                gettext(
-                  "OctoKlipper has not been verified with the %(connector)s connector, so printer responses may not reach it. Features that rely on console output (macro responses, probe and SAVE_CONFIG messages, PID tuning) will not work if they do not. Please report your experience over the OctoKlipper issue tracker.",
-                ),
-                { connector: data.connector },
-              ),
-              false,
-            );
-            break;
           case "reload":
             break;
           case "console":
