@@ -93,25 +93,33 @@ def test_no_response_warning_for_the_serial_connector(plugin_self):
     plugin_self._plugin_manager.send_plugin_message.assert_not_called()
 
 
-def test_response_warning_is_sent_for_non_serial_connectors(plugin_self):
-    plugin_self._identifier = "klipper"
+def test_no_response_warning_for_the_moonraker_connector(plugin_self):
+    """OctoKlipper reads its responses from the connector's printer log."""
     plugin_self._connector_warning = None
 
     KlipperPlugin._notify_about_connector_responses(plugin_self, "moonraker")
 
+    plugin_self._plugin_manager.send_plugin_message.assert_not_called()
+
+
+def test_response_warning_is_sent_for_unknown_connectors(plugin_self):
+    plugin_self._identifier = "klipper"
+    plugin_self._connector_warning = None
+
+    KlipperPlugin._notify_about_connector_responses(plugin_self, "mystery")
+
     plugin_id, data = plugin_self._plugin_manager.send_plugin_message.call_args.args
     assert plugin_id == "klipper"
     assert data["type"] == "ConnectorWarning"
-    assert data["connector"] == "moonraker"
-    assert "moonraker" in plugin_self._connector_warning
-    assert "feature branch" in plugin_self._connector_warning
+    assert data["connector"] == "mystery"
+    assert "mystery" in plugin_self._connector_warning
 
 
 def test_response_warning_is_not_repeated(plugin_self):
     plugin_self._identifier = "klipper"
     plugin_self._connector_warning = None
 
-    KlipperPlugin._notify_about_connector_responses(plugin_self, "moonraker")
-    KlipperPlugin._notify_about_connector_responses(plugin_self, "moonraker")
+    KlipperPlugin._notify_about_connector_responses(plugin_self, "mystery")
+    KlipperPlugin._notify_about_connector_responses(plugin_self, "mystery")
 
     plugin_self._plugin_manager.send_plugin_message.assert_called_once()

@@ -150,14 +150,21 @@ MOONRAKER_DEFAULT_PORT = 7125
 
 # Connectors whose printer responses reach OctoPrint's gcode protocol hooks.
 # OctoPrint fires those hooks in the serial connector's MachineCom only; other
-# connectors (e.g. the Moonraker Connector) pass their gcode log straight to the
-# terminal, so OctoKlipper never sees a single response line with them.
-RESPONSE_CONNECTORS = ("serial",)
+# connectors have to log their gcode instead, which OctoKlipper picks up through
+# PrinterCallback.on_printer_add_log (see KlipperPlugin.handle_printer_log_line).
+SERIAL_CONNECTOR = "serial"
+RESPONSE_CONNECTORS = (SERIAL_CONNECTOR, MOONRAKER_CONNECTOR_NAME)
 
 # Latest release of the connector (github.com/OctoPrint/
 # OctoPrint-MoonrakerConnector). Only used in the warning when the connector is
 # not installed; an installed one reports its own version. Bump deliberately.
 MOONRAKER_CONNECTOR_VERSION = "0.1.2"
+
+# The Moonraker Connector prefixes every line it logs: responses with "<<<",
+# sent commands with ">>>" and the continuation of a multi-line entry with
+# "..." (see client._to_multiline_loglines). The prefixes are the connector's
+# own, not Klipper's, so they have to go before OctoKlipper parses a line.
+CONNECTOR_LOG_PREFIXES = ("<<< ", ">>> ", "... ")
 
 
 def moonraker_warning(version=None):
@@ -169,12 +176,10 @@ def moonraker_warning(version=None):
     """
     return gettext(
         "The Moonraker Connector is experimental and unfinished. Version "
-        "%(version)s requires OctoPrint 2.0 and is still under development. It "
-        "is not compatible with OctoKlipper: OctoKlipper takes over the "
-        "connection dialog the connector needs, so the two cannot be used "
-        "together. OctoKlipper is not yet designed for it — use one or the "
-        "other. Support for the connector will be developed on a later feature "
-        "branch."
+        "%(version)s requires OctoPrint 2.0 and is still under development. "
+        "OctoKlipper works through it: printer responses are read from the "
+        "connector's log instead of the serial port. Expect rough edges in both "
+        "plugins and report connector problems to the connector's issue tracker."
     ) % {"version": version or MOONRAKER_CONNECTOR_VERSION}
 
 
@@ -203,18 +208,20 @@ def moonraker_startup_notice(plugin_info):
     if not info["installed"]:
         return None
     return gettext(
-        "The Moonraker Connector %(version)s is installed, but OctoKlipper does "
-        "not support it yet: the two cannot be used together. Support for the "
-        "connector will be developed on a later feature branch. Use either "
-        "OctoKlipper or the Moonraker Connector for now."
+        "The Moonraker Connector %(version)s is installed. OctoKlipper is "
+        "supported with it: printer responses are read from the connector's log "
+        "instead of the serial port. The connector is still under development, "
+        "so both plugins may still show rough edges."
     ) % {"version": info["version"] or gettext("unknown version")}
 
 
 def connector_reads_responses(connector):
-    """True when OctoKlipper can see printer responses for ``connector``.
+    """True when OctoKlipper is verified to see printer responses.
 
     ``None`` means nothing is configured yet, where OctoPrint defaults to the
-    serial connector.
+    serial connector. The serial connector delivers through OctoPrint's gcode
+    received hook, the Moonraker Connector through its printer log; an unknown
+    connector is reported as unverified instead of being assumed to work.
     """
     return connector is None or connector in RESPONSE_CONNECTORS
 
@@ -222,18 +229,37 @@ def connector_reads_responses(connector):
 def connector_response_warning(connector):
     """A note for connectors whose printer responses OctoKlipper cannot read.
 
-    ``None`` for the serial connector, the only one whose lines reach the gcode
-    protocol hooks OctoKlipper parses.
+    ``None`` for the serial and the Moonraker connector, the ones verified to
+    hand their lines to OctoKlipper.
     """
     if connector_reads_responses(connector):
         return None
     return gettext(
-        "OctoKlipper cannot read printer responses over the %(connector)s "
-        "connector: OctoPrint only passes them through its gcode protocol hooks "
-        "for the serial connector. Features that rely on console output (macro "
-        "responses, probe and SAVE_CONFIG messages, PID tuning) will not work. "
-        "Support is planned for a later feature branch."
+        "OctoKlipper has not been verified with the %(connector)s connector, so "
+        "printer responses may not reach it. Features that rely on console "
+        "output (macro responses, probe and SAVE_CONFIG messages, PID tuning) "
+        "will not work if they do not. Please report your experience over the "
+        "OctoKlipper issue tracker."
     ) % {"connector": connector}
+
+
+def strip_connector_log_prefix(line):
+    """Drop a connector's log prefix from a printer log line.
+
+    Returns ``None`` for an empty line, so callers can skip it. Leading blanks
+    of unprefixed lines are kept: Klipper's own indentation is meaningful in the
+    ``//`` response buffer.
+    """
+    if line is None:
+        return None
+    text = str(line)
+    for prefix in CONNECTOR_LOG_PREFIXES:
+        if text.startswith(prefix):
+            text = text[len(prefix) :]
+            break
+    if not text.strip():
+        return None
+    return text
 
 
 # Klipper raises this when it cannot read printer.cfg. Seeing it in the terminal
