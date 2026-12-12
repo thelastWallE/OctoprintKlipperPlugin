@@ -29,8 +29,9 @@ $(function () {
     self.state = ko.observable(null);
 
     // "Connect & verify" step: connects (if needed) and sends "status",
-    // then watches the terminal for Klipper's "Unable to open config file"
-    // response — see connectAndVerify() below.
+    // then watches the terminal for the expected answer — Klipper's
+    // "Unable to open config file" on the serial handshake, or any logged
+    // printer response over a connector. See connectAndVerify() below.
     var CONNECT_TIMEOUT_MS = 20000;
     var VERIFY_TIMEOUT_MS = 10000;
 
@@ -60,7 +61,7 @@ $(function () {
 
     self.fromCurrentData = function (data) {
       if (!self._capturing || !data || !data.logs) return;
-      var expected = self.state() ? self.state().expected_status_error : "";
+      var expected = self.state() ? self.state().expected_status_response : "";
       var matched = false;
       _.each(data.logs, function (line) {
         self._capturedLines.push(line);
@@ -228,6 +229,21 @@ $(function () {
     // decision-making lives server-side; this only renders it.
     var buildSteps = function (s) {
       var steps = [];
+      // Connector setups (e.g. Moonraker) do not use the virtual serial port.
+      // The backend reports that; this only renders it.
+      var usesSerial = !s.connection || s.connection.uses_serial !== false;
+      var notUsedStep = function (title) {
+        return step(
+          "skipped",
+          title,
+          _.sprintf(
+            gettext(
+              "Not used: OctoPrint connects through the %(connector)s connector.",
+            ),
+            { connector: s.connection.connector },
+          ),
+        );
+      };
 
       // 1. Environment
       steps.push(
@@ -378,7 +394,9 @@ $(function () {
         ),
       );
 
-      // 6. Serial port
+      // 6. Serial port — skipped for connector setups, which have no virtual
+      // serial port at all (offering "Add port" would change settings that
+      // have no effect there).
       var sc = s.serial.check;
       var portItems = [
         {
@@ -459,58 +477,67 @@ $(function () {
         };
       }
 
-      steps.push(
-        step(
-          sc.status || (sc.ok ? "ok" : "error"),
-          gettext("Serial port"),
-          sc.ok
-            ? gettext("The Klipper virtual serial port is registered and available.")
-            : sc.needs_expansion
-              ? gettext(
-                  "The Klipper serial port is not an absolute path. OctoPrint does not expand ~ or environment variables, so it cannot be used.",
-                )
-              : gettext("OctoPrint cannot use the Klipper virtual serial port yet."),
-          _.extend({ items: portItems }, serialFix),
-        ),
+      var serialStep = step(
+        sc.status || (sc.ok ? "ok" : "error"),
+        gettext("Serial port"),
+        sc.ok
+          ? gettext("The Klipper virtual serial port is registered and available.")
+          : sc.needs_expansion
+            ? gettext(
+                "The Klipper serial port is not an absolute path. OctoPrint does not expand ~ or environment variables, so it cannot be used.",
+              )
+            : gettext("OctoPrint cannot use the Klipper virtual serial port yet."),
+        _.extend({ items: portItems }, serialFix),
       );
+      steps.push(usesSerial ? serialStep : notUsedStep(gettext("Serial port")));
 
-      // 7. Error handling
+      // 7. Error handling — a serial-connector setting; connector setups
+      // handle errors themselves.
       var eh = s.serial.error_handling;
-      steps.push(
-        step(
-          eh.ok ? "ok" : "warning",
-          gettext("Error handling"),
-          eh.ok
-            ? gettext('OctoPrint is set to "cancel" — correct for Klipper.')
-            : _.sprintf(
-                gettext(
-                  'OctoPrint is set to "%(current)s". Klipper expects "cancel" so the connection stays alive when a print is cancelled.',
-                ),
-                { current: eh.current || gettext("unset") },
+      var errorHandlingStep = step(
+        eh.ok ? "ok" : "warning",
+        gettext("Error handling"),
+        eh.ok
+          ? gettext('OctoPrint is set to "cancel" — correct for Klipper.')
+          : _.sprintf(
+              gettext(
+                'OctoPrint is set to "%(current)s". Klipper expects "cancel" so the connection stays alive when a print is cancelled.',
               ),
-          {
-            fixLabel: eh.ok ? null : gettext("Set to cancel"),
-            fixHint: eh.ok
-              ? null
-              : gettext("Changes a global OctoPrint setting that also affects non-Klipper setups."),
-            action: eh.ok ? null : "setErrorHandling",
-            actionValue: "cancel",
-          },
-        ),
+              { current: eh.current || gettext("unset") },
+            ),
+        {
+          fixLabel: eh.ok ? null : gettext("Set to cancel"),
+          fixHint: eh.ok
+            ? null
+            : gettext("Changes a global OctoPrint setting that also affects non-Klipper setups."),
+          action: eh.ok ? null : "setErrorHandling",
+          actionValue: "cancel",
+        },
+      );
+      steps.push(
+        usesSerial ? errorHandlingStep : notUsedStep(gettext("Error handling")),
       );
 
       // 8. Connect & verify. Responses reach OctoKlipper over every connector
       // (serial through the gcode received hook, other connectors through their
-      // printer log), so "status" is always verifiable here.
+      // printer log), so "status" is always verifiable here — but the answer
+      // that proves it differs: the serial handshake logs a config-file error,
+      // while connectors log any printer response.
+      var connectVerifyDetail =
+        gettext(
+          'Click "Connect & send status" to connect (if needed) and send "status" automatically.',
+        ) +
+        " " +
+        (usesSerial
+          ? gettext("An error about the config file is the expected result.")
+          : gettext(
+              "Any answer from Klipper confirms the connection — even an error reply.",
+            ));
       steps.push(
-        step(
-          "info",
-          gettext("Connect & verify"),
-          gettext(
-            'Click "Connect & send status" to connect (if needed) and send "status" automatically. An error about the config file is the expected result.',
-          ),
-          { expectedError: s.expected_status_error, isConnectVerify: true },
-        ),
+        step("info", gettext("Connect & verify"), connectVerifyDetail, {
+          expectedError: usesSerial ? s.expected_status_response : null,
+          isConnectVerify: true,
+        }),
       );
 
       // 9. Slicer
