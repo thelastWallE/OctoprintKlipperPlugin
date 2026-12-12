@@ -768,6 +768,102 @@ class TestConnectorLogLines:
         assert SetupWizard.strip_connector_log_prefix(" indented") == " indented"
 
 
+class TestConnectionInfo:
+    """What the Setup Wizard shows about the active/configured connector.
+
+    The Moonraker Connector stores host/port/API key in
+    ``printerConnection.preferred.parameters`` and reports the live values in
+    ``Printer.connection_state``. The wizard needs the target (so the user can
+    see what OctoKlipper talks to) but must never see the API key itself.
+    """
+
+    def test_defaults_to_the_serial_connector(self):
+        info = SetupWizard.connection_info(None, None)
+
+        assert info["connector"] == "serial"
+        assert info["host"] is None
+        assert info["port"] is None
+        assert info["apikey_set"] is False
+        assert info["connected"] is False
+        assert info["state"] is None
+
+    def test_reads_the_configured_host_and_port(self):
+        info = SetupWizard.connection_info(
+            {
+                "connector": "moonraker",
+                "parameters": {"host": "10.0.0.5", "port": 7125, "apikey": "abc"},
+            },
+            None,
+        )
+
+        assert info["connector"] == "moonraker"
+        assert info["host"] == "10.0.0.5"
+        assert info["port"] == 7125
+        assert info["apikey_set"] is True
+        assert info["connected"] is False
+
+    def test_live_state_wins_over_the_configured_target(self):
+        info = SetupWizard.connection_info(
+            {"connector": "moonraker", "parameters": {"host": "10.0.0.5"}},
+            {
+                "connector": "moonraker",
+                "host": "10.0.0.9",
+                "port": 7125,
+                "apikey": True,
+                "state": "Operational",
+            },
+        )
+
+        assert info["host"] == "10.0.0.9"
+        assert info["connected"] is True
+        assert info["state"] == "Operational"
+
+    def test_an_offline_connection_state_counts_as_disconnected(self):
+        info = SetupWizard.connection_info(
+            {"connector": "moonraker", "parameters": {"host": "10.0.0.5"}},
+            {"state": "Offline"},
+        )
+
+        assert info["connected"] is False
+        assert info["connector"] == "moonraker"
+        assert info["state"] == "Offline"
+
+    def test_port_strings_become_numbers(self):
+        info = SetupWizard.connection_info(
+            {"connector": "moonraker", "parameters": {"host": "h", "port": "7125"}},
+            None,
+        )
+
+        assert info["port"] == 7125
+
+    def test_a_garbage_port_is_ignored(self):
+        info = SetupWizard.connection_info(
+            {"connector": "moonraker", "parameters": {"host": "h", "port": "http"}},
+            None,
+        )
+
+        assert info["port"] is None
+
+    def test_the_api_key_value_never_leaves_the_plugin(self):
+        secret = "super-secret-api-key"
+        info = SetupWizard.connection_info(
+            {
+                "connector": "moonraker",
+                "parameters": {"host": "10.0.0.5", "port": 7125, "apikey": secret},
+            },
+            {"connector": "moonraker", "apikey": secret, "state": "Operational"},
+        )
+
+        assert secret not in repr(info)
+
+    def test_unexpected_types_are_ignored(self):
+        """OctoPrint's settings can hold anything after a manual edit."""
+        info = SetupWizard.connection_info(["not", "a", "mapping"], [1, 2, 3])
+
+        assert info["connector"] == "serial"
+        assert info["connected"] is False
+
+
 class TestCheckConfigDir:
     def test_existing_dir_and_file_is_ok(self):
         result = SetupWizard.check_config_dir(

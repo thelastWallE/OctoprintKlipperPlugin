@@ -1,4 +1,6 @@
 """Tests for the Setup Wizard state built from the plugin manager."""
+import json
+
 from octoprint_klipper import KlipperPlugin
 from octoprint_klipper.modules import SetupWizard
 
@@ -61,6 +63,51 @@ def test_reports_the_connector_name_for_the_connection_check(plugin_self):
     state = KlipperPlugin._get_setup_wizard_state(plugin_self)
 
     assert state["moonraker"]["connector"] == "moonraker"
+
+
+def test_connection_info_comes_from_the_connection_settings(plugin_self):
+    _stub_environment(plugin_self, None)
+    plugin_self._settings.global_get.side_effect = lambda path: {
+        ("printerConnection", "preferred"): {
+            "connector": "moonraker",
+            "parameters": {"host": "10.0.0.5", "port": 7125, "apikey": "secret-key"},
+        }
+    }.get(tuple(path))
+    plugin_self._printer.connection_state = {"state": "Offline"}
+
+    state = KlipperPlugin._get_setup_wizard_state(plugin_self)
+
+    connection = state["connection"]
+    assert connection["connector"] == "moonraker"
+    assert connection["host"] == "10.0.0.5"
+    assert connection["port"] == 7125
+    assert connection["apikey_set"] is True
+    assert connection["connected"] is False
+    assert "secret-key" not in json.dumps(state)
+
+
+def test_connection_info_shows_the_live_target_while_connected(plugin_self):
+    _stub_environment(plugin_self, None)
+    plugin_self._settings.global_get.side_effect = lambda path: {
+        ("printerConnection", "preferred"): {
+            "connector": "moonraker",
+            "parameters": {"host": "10.0.0.5", "port": 7125},
+        }
+    }.get(tuple(path))
+    plugin_self._printer.connection_state = {
+        "connector": "moonraker",
+        "host": "10.0.0.9",
+        "port": 7125,
+        "apikey": True,
+        "state": "Operational",
+    }
+
+    state = KlipperPlugin._get_setup_wizard_state(plugin_self)
+
+    connection = state["connection"]
+    assert connection["host"] == "10.0.0.9"
+    assert connection["connected"] is True
+    assert connection["state"] == "Operational"
 
 
 def test_reports_a_dangling_klipper_symlink_as_a_warning(plugin_self, monkeypatch):
