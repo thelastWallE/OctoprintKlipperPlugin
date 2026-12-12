@@ -5,6 +5,8 @@ v0.5.1
 2026-12-11: every missing section in the Setup Wizard's "Required sections" step links to its own Klipper Config_Reference anchor (e.g. [virtual_sdcard] opens .../Config_Reference.html#virtual_sdcard), and the step links the reference as a whole
 2026-12-11: the PayPal donation link is removed from the settings and backups dialogs
 v0.5.0
+2026-12-10: OctoKlipper now works with the OctoPrint Moonraker Connector: printer responses are read from the connector's log, so macro responses, probe and SAVE_CONFIG messages, PID tuning and log analysis keep working over Moonraker
+2026-12-10: the Moonraker Connector note states that OctoKlipper is supported with it (instead of "cannot be used together") and that the connector is still under development; connector problems belong in the connector's issue tracker
 2026-12-09: OctoKlipper now defaults to Klipper's own config directory (~/printer_data/config, base config .../printer.cfg), so a fresh install points at the files Klipper actually reads
 2026-12-09: the Moonraker Connector warning appears on every page load again (it stayed away after the first display, because the shown state was remembered in the browser), while still only showing once per load
 2026-12-09: the OctoKlipper log shows the macro with the values you entered, e.g. "19:39:03 Execute Macro: M600 X=0 Y=0 Z=50", so the tab and "Copy all" record what was actually run (the copied log also no longer has a "null:" prefix)
@@ -16,8 +18,8 @@ v0.5.0
 2026-12-07: uploading config files works repeatedly again (after the first upload of a session every further upload did nothing until a page reload)
 2026-12-07: the Klipper serial port is stored as an absolute path (OctoPrint cannot resolve "~"), existing settings are converted on startup and the Setup Wizard offers "Use absolute path"
 2026-12-07: the Setup Wizard no longer reports klippy.serial as missing while Klipper is stopped — the link to the running pty is a warning with its target, and ports of a KIAUH install in another user's home are offered via "Use detected port"
-2026-12-07: the Moonraker Connector warning in the Setup Wizard and the startup notice name the installed version, state that the connector cannot be used together with OctoKlipper, and link to the connector's documentation; the notice now really appears in the web UI, on any page
-2026-12-03: OctoKlipper reports when the printer's responses cannot reach it (e.g. with the Moonraker Connector) and names the features that do not work there; the Setup Wizard skips "Connect & verify" for such connectors
+2026-12-07: the Moonraker Connector warning in the Setup Wizard and the startup notice name the installed version and link to the connector's documentation; the notice now really appears in the web UI, on any page
+2026-12-03: OctoKlipper reports when the printer's responses cannot reach it and names the features that do not work there; the Setup Wizard skips "Connect & verify" for connectors it has not been verified with
 2026-11-28: editor highlighting: gcode bodies in gcode: blocks follow gcode rules, section names are only coloured inside their brackets, and values such as "sensor_type: ATC Semitec 104GT-2" stay one value
 2026-11-28: the Setup Wizard now detects an installed Moonraker Connector reliably (it was always reported as not installed)
 

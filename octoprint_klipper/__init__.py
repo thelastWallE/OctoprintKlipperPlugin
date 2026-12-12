@@ -32,6 +32,7 @@ import octoprint.filemanager.storage
 import octoprint.filemanager.util
 import octoprint.plugin
 import octoprint.plugin.core
+import octoprint.printer
 
 from flask_babel import gettext
 from octoprint.access.permissions import ADMIN_GROUP, Permissions
@@ -73,6 +74,24 @@ _FILE_DESTINATION = "klipper_configs"
 SETTINGS_VERSION = 7
 
 
+class KlipperPrinterCallback(octoprint.printer.PrinterCallback):
+    """Hands connector gcode logs to the plugin.
+
+    OctoPrint's ``PrinterCallback`` is the only way a connector that does not
+    run the serial machinery can reach a plugin: the Moonraker Connector funnels
+    ``notify_gcode_response`` into ``Printer.on_printer_logs``, which ends up
+    here as ``on_printer_add_log``. Every other callback is left to its default
+    (which does nothing), so this never interferes with OctoPrint's own state.
+    """
+
+    def __init__(self, plugin):
+        super().__init__()
+        self._plugin = plugin
+
+    def on_printer_add_log(self, data):
+        self._plugin.handle_printer_log_line(data)
+
+
 class KlipperPlugin(
     octoprint.plugin.StartupPlugin,
     octoprint.plugin.TemplatePlugin,
@@ -99,6 +118,7 @@ class KlipperPlugin(
         self._install_task = None
         self._moonraker_info = None
         self._connector_warning = None
+        self._printer_callback = None
 
     # -- Startup Plugin
     def on_startup(self, host, port):
@@ -260,6 +280,7 @@ class KlipperPlugin(
 
     def on_after_startup(self):
         self._notify_about_moonraker_connector()
+        self._register_printer_callback()
 
         klipper_port = self._settings.get(["connection", "port"])
         ports_path = self._additional_ports_path()
@@ -346,14 +367,18 @@ class KlipperPlugin(
                 only_logging=False,
             )
 
+    def on_shutdown(self):
+        self._unregister_printer_callback()
+
     def _notify_about_moonraker_connector(self):
         """Tell the user when the Moonraker Connector is installed.
 
-        The connector's README declares it incompatible with OctoKlipper, so the
-        user has to know before the connection panel stops behaving as expected.
-        The plugin info is kept for the UI, which renders a localized note for
-        clients that connect after the startup message went out (nobody is
-        connected yet when the server starts).
+        OctoKlipper works through the connector (its gcode log is read by
+        ``handle_printer_log_line``), but the connector is still experimental
+        and only targets OctoPrint 2.0, so the user should know both before
+        wondering about rough edges. The plugin info is kept for the UI, which
+        renders a localized note for clients that connect after the startup
+        message went out (nobody is connected yet when the server starts).
         """
         self._moonraker_info = self._plugin_manager.get_plugin_info(
             SetupWizard.MOONRAKER_CONNECTOR_ID
@@ -376,9 +401,10 @@ class KlipperPlugin(
     def _notify_about_connector_responses(self, connector):
         """Tell the user when the active connector hides printer responses.
 
-        OctoPrint fires the gcode protocol hooks OctoKlipper parses in the serial
-        connector only, so a connector like Moonraker connects fine but none of
-        its response lines ever reach OctoKlipper.
+        The serial connector delivers its lines through OctoPrint's gcode
+        protocol hooks, every other connector has to log them (which
+        ``handle_printer_log_line`` picks up). This only fires for a connector
+        that does neither.
         """
         warning = SetupWizard.connector_response_warning(connector)
         if not warning or warning == self._connector_warning:
@@ -833,7 +859,59 @@ class KlipperPlugin(
         if cmd == "SAVE_CONFIG":
             self.save_config_caught()
 
-    def on_parse_gcode(self, comm, line, *args, **kwargs):
+    def _register_printer_callback(self):
+        """Start listening to printer log lines (connector responses).
+
+        Registered on OctoPrint's ``Printer`` wrapper, which keeps its callbacks
+        across reconnects, so this runs once per OctoPrint start.
+        """
+        if self._printer_callback is not None:
+            return
+        callback = KlipperPrinterCallback(self)
+        self._printer.register_callback(callback)
+        self._printer_callback = callback
+        logger.log_info(
+            self,
+            "Registered printer log callback for connector responses.",
+            only_logging=False,
+        )
+
+    def _unregister_printer_callback(self):
+        callback = self._printer_callback
+        if callback is None:
+            return
+        # A plugin reload can leave an older printer wrapper behind; never fail
+        # a shutdown on it.
+        try:
+            self._printer.unregister_callback(callback)
+        except AttributeError:
+            pass
+        self._printer_callback = None
+
+    def _active_connector(self):
+        # connection_state is a plain dict on OctoPrint 2.0 and a frozendict-like
+        # mapping elsewhere, so only rely on .get().
+        state = getattr(self._printer, "connection_state", None)
+        if hasattr(state, "get"):
+            return state.get("connector") or None
+        return None
+
+    def handle_printer_log_line(self, line):
+        """Parse a response a connector logged instead of handing it over.
+
+        Only non-serial connectors are handled here: the serial connector's
+        lines arrive through the received hook, so parsing them again would
+        double every message in the OctoKlipper log.
+        """
+        if self._active_connector() in (None, SetupWizard.SERIAL_CONNECTOR):
+            return
+        cleaned = SetupWizard.strip_connector_log_prefix(line)
+        if cleaned is None:
+            return
+        self._handle_response_line(cleaned)
+
+    def _handle_response_line(self, line):
+        """Shared response handling for the received hook and connector logs."""
         if "FIRMWARE_VERSION" in line:
             printerInfo = parse_firmware_line(line)
             if "FIRMWARE_VERSION" in printerInfo:
@@ -871,6 +949,9 @@ class KlipperPlugin(
                 logger.log_info(self, line, only_logging=False)
                 self._get_next_receive = False
         return line
+
+    def on_parse_gcode(self, comm, line, *args, **kwargs):
+        return self._handle_response_line(line)
 
     def write_parsing_response_buffer(self):
         # write buffer with // lines after a gcode response without //

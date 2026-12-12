@@ -1123,10 +1123,10 @@ $(function () {
             // outside a request, where gettext only returns English.
             self.showPopUp(
               "notice",
-              gettext("Printer responses unavailable"),
+              gettext("Printer responses unverified"),
               _.sprintf(
                 gettext(
-                  "OctoKlipper cannot read printer responses over the %(connector)s connector: OctoPrint only passes them through its gcode protocol hooks for the serial connector. Features that rely on console output (macro responses, probe and SAVE_CONFIG messages, PID tuning) will not work. Support is planned for a later feature branch.",
+                  "OctoKlipper has not been verified with the %(connector)s connector, so printer responses may not reach it. Features that rely on console output (macro responses, probe and SAVE_CONFIG messages, PID tuning) will not work if they do not. Please report your experience over the OctoKlipper issue tracker.",
                 ),
                 { connector: data.connector },
               ),

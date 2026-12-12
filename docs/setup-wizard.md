@@ -120,7 +120,8 @@ OctoPrint's existing connection and terminal APIs directly):
 
 The captured terminal lines are shown live in the step so the raw exchange is
 visible, not just the final verdict. This step is **skipped** for the Moonraker
-connector (see below) for the same reason `status` isn't a Moonraker command.
+connector (see below) because `status` is a Klipper serial command the connector
+does not speak.
 
 ## Fixes the wizard can apply
 
@@ -269,16 +270,16 @@ real current value (1.11 defaults to `disconnect`) rather than `unset`.
 ## Optional: Moonraker (experimental)
 
 > **The Moonraker Connector is experimental and unfinished.** Version 0.1.2
-> requires OctoPrint 2.0 and is still under development. It is **not compatible
-> with OctoKlipper**: OctoKlipper takes over the connection dialog the connector
-> needs, so the two **cannot be used together**. OctoKlipper is **not yet designed
-> for it** — use one or the other. Support for the connector will be developed on
-> a later feature branch. The warning names the installed connector
-> version, or the latest release (`MOONRAKER_CONNECTOR_VERSION`) when the connector
-> is not installed, and the step links to the connector's
-> [README](https://github.com/OctoPrint/OctoPrint-MoonrakerConnector#readme), which
-> lists its features (connect, print start & monitoring, file management, macro
-> and webcam access) and the printers it was tested against (Qidi Q1 Pro,
+> requires OctoPrint 2.0 and is still under development. **OctoKlipper works
+> through it**: printer responses are read from the connector's log instead of
+> the serial port, so macro responses, probe/`SAVE_CONFIG` messages and PID
+> tuning keep working. Expect rough edges in both plugins and report connector
+> problems to the connector's issue tracker. The warning names the installed
+> connector version, or the latest release (`MOONRAKER_CONNECTOR_VERSION`) when
+> the connector is not installed, and the step links to the connector's
+> [README](https://github.com/OctoPrint/OctoPrint-MoonrakerConnector#readme),
+> which lists its features (connect, print start & monitoring, file management,
+> macro and webcam access) and the printers it was tested against (Qidi Q1 Pro,
 > Snapmaker U1).
 
 The wizard's Moonraker step is collapsed and de-emphasised, carries a
@@ -289,14 +290,15 @@ write its settings.
 ### Startup notice
 
 `on_after_startup` looks the connector up once (`_notify_about_moonraker_connector`)
-and stays silent unless it is installed. When it is, OctoKlipper logs the warning
-and shows a one-off notice that states the incompatibility and that support will
-be developed on a later feature branch, with a Documentation link to the
-connector's README. The message is sent to already-connected clients and also
-rendered into `klipper_navbar.jinja2`, so clients that connect after the server
-started still see it. The client shows it **on every page load** (a reload brings
-it back) but only once per load, so a duplicate trigger does not stack popups;
-the wizard keeps the full, always-visible warning.
+and stays silent unless it is installed. When it is, OctoKlipper logs the notice
+and shows a one-off message stating that the plugin is supported with the
+connector and that the connector is still under development, with a
+Documentation link to the connector's README. The message is sent to
+already-connected clients and also rendered into `klipper_navbar.jinja2`, so
+clients that connect after the server started still see it. The client shows it
+**on every page load** (a reload brings it back) but only once per load, so a
+duplicate trigger does not stack popups; the wizard keeps the full,
+always-visible warning.
 
 OctoPrint prefixes every template variable with the plugin identifier
 (`plugin_vars["plugin_" + identifier + "_" + name]` in `octoprint.server.views`),
@@ -310,21 +312,32 @@ up on any page, not only inside the Setup Wizard dialog.
 
 OctoPrint fires `octoprint.comm.protocol.gcode.received` / `.sent` in the
 **serial** connector's `MachineCom` only. Other connectors bypass it: the
-Moonraker Connector forwards its gcode log straight to
+Moonraker Connector forwards `notify_gcode_response` from Moonraker to
 `ConnectedPrinter.on_printer_logs`, which lands in the terminal and the state
-monitor but never reaches a plugin hook. A Moonraker connection therefore works
-and its output is visible in OctoPrint's terminal, but OctoKlipper never sees a
-single response line.
+monitor but never reaches a plugin hook.
 
-`SetupWizard.RESPONSE_CONNECTORS` records this (`serial`), and
-`connector_reads_responses()` / `connector_response_warning()` decide whether a
-connector delivers responses. The wizard state carries
-`connection.responses_available`, so the **Connect & verify** step is skipped
-with an explanatory text for any connector that does not deliver responses.
-When the plugin connects through such a connector (`_notify_about_connector_responses`,
-called from the `Connected` event) it logs the limitation and shows a one-off
-notice naming the affected features (macro responses, probe and SAVE_CONFIG
-messages, PID tuning) and the planned feature branch.
+OctoKlipper therefore listens to both paths:
+
+* `on_parse_gcode` is the serial connector's received hook (unchanged).
+* `KlipperPrinterCallback.on_printer_add_log` receives everything a connector
+  logs. It is registered once in `on_after_startup` on the printer wrapper
+  (`Printer.register_callback`) and removed in `on_shutdown`; the wrapper keeps
+  its callbacks across reconnects, so no re-registration is needed.
+  `handle_printer_log_line()` drops the connector's own `<<<` / `>>>` prefixes
+  (`SetupWizard.strip_connector_log_prefix`) and feeds the line into the same
+  `_handle_response_line()` the serial hook uses. Serial lines are ignored there
+  because the hook already parsed them — otherwise every message would appear
+  twice in the OctoKlipper log.
+
+`SetupWizard.RESPONSE_CONNECTORS` lists the verified connectors (`serial`,
+`moonraker`); `connector_reads_responses()` / `connector_response_warning()`
+decide whether a connector delivers responses. The wizard state carries
+`connection.responses_available`, so **Connect & verify** is skipped with an
+explanatory text for any connector that is not verified. When the plugin
+connects through such a connector (`_notify_about_connector_responses`, called
+from the `Connected` event) it logs the limitation and shows a one-off notice
+naming the affected features (macro responses, probe and SAVE_CONFIG messages,
+PID tuning) and pointing at the issue tracker.
 
 The `Connected` handler no longer assumes a serial payload: only the serial
 connector reports `baudrate`, while Moonraker reports `host`/`port` instead.
