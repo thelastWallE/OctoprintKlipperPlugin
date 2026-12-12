@@ -600,7 +600,15 @@ Example Response (abridged):
         "check": { "registered": true, "port_exists": false, "ok": false, "suggestion": null },
         "error_handling": { "current": "disconnect", "expected": "cancel", "ok": false }
       },
-      "connection": { "replace_connection_panel": true, "connector": "serial" },
+      "connection": {
+        "replace_connection_panel": true,
+        "connector": "moonraker",
+        "connected": true,
+        "host": "10.0.0.5",
+        "port": 7125,
+        "apikey_set": true,
+        "state": "Operational"
+      },
       "moonraker": {
         "installed": false,
         "version": null,
@@ -611,6 +619,10 @@ Example Response (abridged):
       },
       "expected_status_error": "Unable to open config file"
     }
+
+`connection` describes the connector OctoPrint is set to (and, while a printer
+is connected, the live target from `Printer.connection_state`). The API key is
+only reported as `apikey_set`; its value never leaves the server.
 
 ### Endpoint: `plugin/klipper/applySetupWizard`
 

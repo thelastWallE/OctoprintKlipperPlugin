@@ -287,6 +287,26 @@ non-dismissible warning, and is **never auto-selected**. Detection is read-only:
 the wizard reports whether the plugin is installed and its version, and does not
 write its settings.
 
+### What the step shows about the connection
+
+`_get_setup_wizard_state()` adds `SetupWizard.connection_info()` to the
+`connection` block, built from `printerConnection.preferred` (the configured
+connector and its `parameters`) and `Printer.connection_state` (the live target):
+
+| Field | Meaning |
+|---|---|
+| `connector` | live connector when connected, otherwise the configured one (`serial` when unset) |
+| `connected` | whether a printer is connected at all (`{"state": "Offline"}` means no) |
+| `host`, `port` | live target when connected, otherwise the configured one |
+| `apikey_set` | whether an API key is configured — **the key itself is never sent to the browser** |
+| `state` | OctoPrint's connection state string (`Operational`, `Offline`, …) |
+
+The step renders that as *"Moonraker Connector 0.1.2 is installed. Connected to
+10.0.0.5:7125. An API key is set."* (or *"Configured for …"* while offline), so
+the user can see which Moonraker OctoKlipper actually talks to. Only an allowlist
+of fields is copied; unknown connector parameters are dropped on purpose, so a
+future connector cannot leak a secret through this block.
+
 ### Startup notice
 
 `on_after_startup` looks the connector up once (`_notify_about_moonraker_connector`)

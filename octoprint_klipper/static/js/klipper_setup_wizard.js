@@ -187,6 +187,43 @@ $(function () {
       return result;
     };
 
+    // The Moonraker step names the connector and, when it is the active
+    // connector, the target OctoKlipper talks to (host/port only — the API key
+    // itself never leaves the server, the wizard only knows if one is set).
+    var moonrakerDetail = function (s) {
+      var detail = s.moonraker.installed
+        ? _.sprintf(gettext("Moonraker Connector %(version)s is installed."), {
+            version: s.moonraker.version || gettext("unknown version"),
+          })
+        : gettext("The Moonraker Connector is not installed.");
+
+      if (!s.moonraker.installed || s.connection.connector !== s.moonraker.connector) {
+        return detail;
+      }
+
+      if (s.connection.host) {
+        var target = _.sprintf(gettext("%(host)s:%(port)s"), {
+          host: s.connection.host,
+          port: s.connection.port || gettext("no port"),
+        });
+        detail +=
+          " " +
+          (s.connection.connected
+            ? _.sprintf(gettext("Connected to %(target)s."), { target: target })
+            : _.sprintf(gettext("Configured for %(target)s."), { target: target }));
+      } else {
+        detail += " " + gettext("No Moonraker host is configured yet.");
+      }
+
+      detail +=
+        " " +
+        (s.connection.apikey_set
+          ? gettext("An API key is set.")
+          : gettext("No API key is set."));
+
+      return detail;
+    };
+
     // Build the step list from the backend's diagnostic snapshot. All the
     // decision-making lives server-side; this only renders it.
     var buildSteps = function (s) {
@@ -493,11 +530,7 @@ $(function () {
         step(
           "info",
           gettext("Optional: Moonraker (experimental)"),
-          s.moonraker.installed
-            ? _.sprintf(gettext("Moonraker Connector %(version)s is installed."), {
-                version: s.moonraker.version || gettext("unknown version"),
-              })
-            : gettext("The Moonraker Connector is not installed."),
+          moonrakerDetail(s),
           {
             warning: s.moonraker.warning,
             docs: "https://github.com/OctoPrint/OctoPrint-MoonrakerConnector#readme",

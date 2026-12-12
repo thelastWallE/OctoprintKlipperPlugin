@@ -166,6 +166,58 @@ MOONRAKER_CONNECTOR_VERSION = "0.1.2"
 CONNECTOR_LOG_PREFIXES = ("<<< ", ">>> ", "... ")
 
 
+def _mapping(value):
+    """``value`` as a mapping, or an empty one for anything else."""
+    return value if hasattr(value, "get") else {}
+
+
+def _text(value):
+    """``value`` when it is a non-empty string, otherwise ``None``."""
+    return value if isinstance(value, str) and value.strip() else None
+
+
+def _port(value):
+    """``value`` as a port number, or ``None`` when it is not one."""
+    try:
+        port = int(str(value).strip())
+    except (TypeError, ValueError):
+        return None
+    return port if 0 < port < 65536 else None
+
+
+def connection_info(preferred, live_state=None):
+    """Non-secret summary of the configured and the active connection.
+
+    ``preferred`` is OctoPrint's ``printerConnection.preferred`` settings tree
+    (``{"connector": "moonraker", "parameters": {"host": ..., "port": ...,
+    "apikey": ...}}``), ``live_state`` the runtime
+    ``Printer.connection_state``. The live values win, because they are what
+    OctoKlipper actually talks to; the configured ones are shown while nothing
+    is connected.
+
+    The API key is only reported as set or unset — its value must never reach
+    the browser, and copying unknown keys blindly would do exactly that.
+    """
+    preferred = _mapping(preferred)
+    live = _mapping(live_state)
+    parameters = _mapping(preferred.get("parameters"))
+
+    connector = _text(live.get("connector")) or _text(preferred.get("connector"))
+    host = _text(live.get("host")) or _text(parameters.get("host"))
+    port = _port(live.get("port")) or _port(parameters.get("port"))
+    state = _text(live.get("state"))
+
+    return {
+        "connector": connector or SERIAL_CONNECTOR,
+        # "Offline" is what OctoPrint reports while nothing is connected.
+        "connected": bool(_text(live.get("connector"))) and state != "Offline",
+        "host": host,
+        "port": port,
+        "apikey_set": bool(parameters.get("apikey") or live.get("apikey")),
+        "state": state,
+    }
+
+
 def moonraker_warning(version=None):
     """The experimental-Moonraker warning, translated for the active locale.
 

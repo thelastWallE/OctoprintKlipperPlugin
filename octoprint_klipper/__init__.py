@@ -1087,8 +1087,10 @@ class KlipperPlugin(
         moonraker_info = self._plugin_manager.get_plugin_info(
             SetupWizard.MOONRAKER_CONNECTOR_ID
         )
-        connector = self._settings.global_get(
-            ["printerConnection", "preferred", "connector"]
+        # connector/host/port live in printerConnection.preferred (the connector
+        # keeps its own parameters there); connection_state has the live values.
+        preferred_connection = self._settings.global_get(
+            ["printerConnection", "preferred"]
         )
 
         return dict(
@@ -1138,7 +1140,10 @@ class KlipperPlugin(
                 replace_connection_panel=self._settings.get_boolean(
                     ["connection", "replace_connection_panel"]
                 ),
-                connector=connector,
+                **SetupWizard.connection_info(
+                    preferred_connection,
+                    getattr(self._printer, "connection_state", None),
+                ),
             ),
             moonraker=SetupWizard.check_moonraker(moonraker_info),
             expected_status_error=SetupWizard.EXPECTED_STATUS_ERROR,
