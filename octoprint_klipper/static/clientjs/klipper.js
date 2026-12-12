@@ -36,6 +36,10 @@
     return this.base.simpleApiCommand("klipper", "getKlipperMacros", {}, opts);
   };
 
+  OctoKlipperClient.prototype.getHeaters = function (opts) {
+    return this.base.simpleApiCommand("klipper", "getHeaters", {}, opts);
+  };
+
   OctoKlipperClient.prototype.getSaveVariables = function (opts) {
     return this.base.simpleApiCommand("klipper", "getSaveVariables", {}, opts);
   };

@@ -127,6 +127,7 @@ $(function () {
     self.printerState = parameters[6];
     // optional
     self.piSupport = parameters[7];
+    self.pidTuningViewModel = parameters[8];
 
     self.storageLocation = "klipper_configs";
 
@@ -430,6 +431,9 @@ $(function () {
     };
 
     self.showPidTuningDialog = function () {
+      if (self.pidTuningViewModel) {
+        self.pidTuningViewModel.loadHeaters();
+      }
       var dialog = $("#klipper_pid_tuning_dialog");
       dialog.modal({
         show: "true",
@@ -1984,6 +1988,7 @@ $(function () {
       "accessViewModel",
       "printerStateViewModel",
       "piSupportViewModel",
+      "klipperPidTuningViewModel",
     ],
     optional: ["piSupportViewModel"],
     elements: [

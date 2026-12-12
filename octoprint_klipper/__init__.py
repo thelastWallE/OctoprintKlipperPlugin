@@ -59,6 +59,7 @@ import octoprint_klipper.utils.servicefile as servicefile
 import octoprint_klipper.utils.repo_handler as repo_handler
 from octoprint_klipper.config_tools import CfgUtils as cfg_utils
 
+from .modules import Heaters
 from .modules import KlipperLogAnalyzer
 from .modules import KlipperMacroParser
 from .modules import SaveVariables
@@ -917,6 +918,7 @@ class KlipperPlugin(
             checkKlipperConfigPath=["configPath"],
             checkKlipperBaseConfig=["baseconfig"],
             getKlipperMacros=[],
+            getHeaters=[],
             getSaveVariables=[],
             saveVariable=["name", "value"],
             getSetupWizardState=[],
@@ -1273,6 +1275,15 @@ class KlipperPlugin(
             return flask.jsonify(
                 macros=macros,
                 parsedMacros=self._settings.get(["parsedMacros"]) or {},
+            )
+        elif command == "getHeaters":
+            # The PID tuning dialog builds its heater drop-down from the
+            # config tree so users do not have to look up the HEATER= name.
+            baseconfig = self._resolve_baseconfig()
+            return flask.jsonify(
+                heaters=Heaters.list_heaters(baseconfig),
+                baseconfig=baseconfig,
+                exists=os.path.isfile(baseconfig),
             )
         elif command == "getSaveVariables":
             # Resolve the [save_variables] file from the base config and read

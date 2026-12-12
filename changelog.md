@@ -1,3 +1,4 @@
+2026-12-11: PID Tuning lists the heaters and extruders found in printer.cfg (including its includes) in a drop-down, so the HEATER= name no longer has to be typed; manual entry is still available when none are detected
 v0.5.1
 2026-12-11: the default macros now include a "Home" button that homes the printer with G28
 2026-12-11: saving the Klipper service file works on Python 3.15 — the removed glob.glob1() call is replaced with a directory listing, so archiving the previous service file no longer fails (and the oldest backup is now the one deleted)
