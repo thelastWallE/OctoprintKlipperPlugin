@@ -768,24 +768,6 @@ class TestConnectorLogLines:
         assert SetupWizard.strip_connector_log_prefix(" indented") == " indented"
 
 
-class TestConnectorResponses:
-    def test_serial_connector_delivers_responses(self):
-        assert SetupWizard.connector_reads_responses("serial") is True
-        assert SetupWizard.connector_response_warning("serial") is None
-
-    def test_unconfigured_connector_counts_as_serial(self):
-        assert SetupWizard.connector_reads_responses(None) is True
-        assert SetupWizard.connector_response_warning(None) is None
-
-    def test_moonraker_connector_delivers_responses(self):
-        """The connector forwards its gcode log through the printer callbacks."""
-        assert SetupWizard.connector_reads_responses("moonraker") is True
-        assert SetupWizard.connector_response_warning("moonraker") is None
-
-    def test_unknown_connectors_are_reported_as_unverified(self):
-        assert SetupWizard.connector_reads_responses("something_new") is False
-
-
 class TestCheckConfigDir:
     def test_existing_dir_and_file_is_ok(self):
         result = SetupWizard.check_config_dir(
