@@ -15,6 +15,7 @@ This plugin assists in managing and monitoring the [Klipper](https://github.com/
 ## Features
 
 - Simplified connection dialog.
+- Works over the serial connection or through the experimental [Moonraker Connector](https://github.com/OctoPrint/OctoPrint-MoonrakerConnector) (OctoPrint 2.0).
 - Setup Wizard that diagnoses the OctoPrint ↔ Klipper connection and offers one-click fixes.
 - Restart Host and MCU processes.
 - User defineable macro buttons with optional parameter dialogs.

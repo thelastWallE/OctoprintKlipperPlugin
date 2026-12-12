@@ -604,6 +604,7 @@ Example Response (abridged):
         "replace_connection_panel": true,
         "connector": "moonraker",
         "connected": true,
+        "uses_serial": false,
         "host": "10.0.0.5",
         "port": 7125,
         "apikey_set": true,
@@ -617,12 +618,18 @@ Example Response (abridged):
         "warning": "...",
         "port": 7125
       },
-      "expected_status_error": "Unable to open config file"
+      "expected_status_response": "<<< "
     }
 
 `connection` describes the connector OctoPrint is set to (and, while a printer
-is connected, the live target from `Printer.connection_state`). The API key is
-only reported as `apikey_set`; its value never leaves the server.
+is connected, the live target from `Printer.connection_state`). `uses_serial`
+is `true` only for the serial connector, whose port the wizard then checks and
+fixes. The API key is only reported as `apikey_set`; its value never leaves the
+server.
+
+`expected_status_response` is the terminal text that proves OctoPrint reached
+Klipper: the serial handshake's `Unable to open config file` on the serial
+connector, the connector's `<<< ` response prefix otherwise.
 
 ### Endpoint: `plugin/klipper/applySetupWizard`
 

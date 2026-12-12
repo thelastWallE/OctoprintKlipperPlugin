@@ -877,6 +877,38 @@ class TestConnectionInfo:
         assert info["connector"] == "serial"
         assert info["connected"] is False
 
+    def test_the_serial_connector_is_the_default_and_uses_the_serial_port(self):
+        info = SetupWizard.connection_info(None, None)
+
+        assert info["uses_serial"] is True
+
+    def test_a_connector_setup_does_not_use_the_serial_port(self):
+        """Moonraker needs no virtual serial port, so wizard fixes are pointless."""
+        info = SetupWizard.connection_info({"connector": "moonraker"}, None)
+
+        assert info["uses_serial"] is False
+
+
+class TestExpectedStatusResponse:
+    """What proves that OctoPrint reached Klipper, per connector.
+
+    On the serial connector the proof is Klipper's "Unable to open config file"
+    error, which the serial handshake produces. Other connectors never log that
+    line, so any response line they log has to count instead.
+    """
+
+    def test_serial_uses_the_config_file_error(self):
+        assert (
+            SetupWizard.expected_status_response("serial")
+            == SetupWizard.EXPECTED_STATUS_ERROR
+        )
+
+    def test_a_connector_uses_a_logged_printer_response(self):
+        assert SetupWizard.expected_status_response("moonraker") == "<<< "
+
+    def test_an_unknown_connector_uses_a_logged_printer_response(self):
+        assert SetupWizard.expected_status_response("mystery") == "<<< "
+
 
 class TestCheckConfigDir:
     def test_existing_dir_and_file_is_ok(self):

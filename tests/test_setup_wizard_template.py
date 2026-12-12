@@ -48,3 +48,23 @@ def test_the_required_sections_step_links_the_config_reference():
     assert "https://www.klipper3d.org/Config_Reference.html" in JS.read_text(
         encoding="utf-8"
     )
+
+
+def test_status_verification_reads_the_backend_response_token():
+    """The token differs per connector (serial handshake error vs. log line).
+
+    The backend picks it in ``expected_status_response()``; the wizard must use
+    that field. Matching the serial-only text over a connector would always
+    time out.
+    """
+    source = JS.read_text(encoding="utf-8")
+
+    assert "expected_status_response" in source
+    assert "expected_status_error" not in source
+
+
+def test_the_serial_step_is_gated_by_the_backend_serial_flag():
+    """Connector setups have no virtual serial port to check or fix."""
+    source = JS.read_text(encoding="utf-8")
+
+    assert "s.connection.uses_serial" in source

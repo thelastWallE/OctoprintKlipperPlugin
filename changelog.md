@@ -1,3 +1,6 @@
+2026-12-12: the Setup Wizard's "Connect & verify" also succeeds over the Moonraker Connector — it accepts any logged printer response instead of waiting for the serial-only config-file error
+2026-12-12: on a Moonraker setup the Setup Wizard marks the serial-port and error-handling steps as skipped instead of reporting a missing virtual serial port and offering serial-only fixes
+2026-12-12: a Moonraker setup no longer gets a dead Klipper serial port added to OctoPrint's port list at startup
 2026-12-11: PID Tuning lists the heaters and extruders found in printer.cfg (including its includes) in a drop-down, so the HEATER= name no longer has to be typed; manual entry is still available when none are detected
 v0.5.1
 2026-12-11: the default macros now include a "Home" button that homes the printer with G28
