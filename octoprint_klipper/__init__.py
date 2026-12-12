@@ -829,7 +829,16 @@ class KlipperPlugin(
     def process_sent_gcode(
         self, comm_instance, phase, cmd, cmd_type, gcode, *args, **kwargs
     ):
-        if cmd == "SAVE_CONFIG":
+        self._handle_sent_line(cmd)
+
+    def _handle_sent_line(self, line):
+        """Shared command handling for the sent hook and connector logs.
+
+        Only the serial connector runs the ``octoprint.comm.protocol.gcode.sent``
+        hook; other connectors log the command instead, and ``SAVE_CONFIG`` has
+        to be caught either way or the editor never offers to reload the config.
+        """
+        if line == "SAVE_CONFIG":
             self.save_config_caught()
 
     def _register_printer_callback(self):
@@ -870,18 +879,23 @@ class KlipperPlugin(
         return None
 
     def handle_printer_log_line(self, line):
-        """Parse a response a connector logged instead of handing it over.
+        """Parse a connector's printer log line.
 
         Only non-serial connectors are handled here: the serial connector's
-        lines arrive through the received hook, so parsing them again would
-        double every message in the OctoKlipper log.
+        lines arrive through the received/sent hooks, so parsing them again
+        would double every message in the OctoKlipper log. The connector logs
+        both directions, so a command line goes through the same handling the
+        sent hook does.
         """
         if self._active_connector() in (None, SetupWizard.SERIAL_CONNECTOR):
             return
-        cleaned = SetupWizard.strip_connector_log_prefix(line)
-        if cleaned is None:
+        direction, text = SetupWizard.connector_log_line(line)
+        if text is None:
             return
-        self._handle_response_line(cleaned)
+        if direction == "sent":
+            self._handle_sent_line(text)
+            return
+        self._handle_response_line(text)
 
     def _handle_response_line(self, line):
         """Shared response handling for the received hook and connector logs."""

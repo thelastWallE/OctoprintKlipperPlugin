@@ -162,8 +162,13 @@ MOONRAKER_CONNECTOR_VERSION = "0.1.2"
 # The Moonraker Connector prefixes every line it logs: responses with "<<<",
 # sent commands with ">>>" and the continuation of a multi-line entry with
 # "..." (see client._to_multiline_loglines). The prefixes are the connector's
-# own, not Klipper's, so they have to go before OctoKlipper parses a line.
-CONNECTOR_LOG_PREFIXES = ("<<< ", ">>> ", "... ")
+# own, not Klipper's, so they have to go before OctoKlipper parses a line — and
+# a command must never be parsed as an answer.
+CONNECTOR_LOG_PREFIXES = (
+    ("<<< ", "received"),
+    (">>> ", "sent"),
+    ("... ", "continued"),
+)
 
 
 def _mapping(value):
@@ -266,6 +271,28 @@ def moonraker_startup_notice(plugin_info):
     ) % {"version": info["version"] or gettext("unknown version")}
 
 
+def connector_log_line(line):
+    """Split a connector log line into ``(direction, text)``.
+
+    ``direction`` is ``"received"`` for printer responses, ``"sent"`` for
+    commands the connector logged and ``"continued"`` for the rest of a
+    multi-line entry; ``None`` when the line carries no connector prefix. The
+    text is ``None`` for an empty line, so callers can skip it.
+    """
+    if line is None:
+        return None, None
+    text = str(line)
+    direction = None
+    for prefix, kind in CONNECTOR_LOG_PREFIXES:
+        if text.startswith(prefix):
+            text = text[len(prefix) :]
+            direction = kind
+            break
+    if not text.strip():
+        return None, None
+    return direction, text
+
+
 def strip_connector_log_prefix(line):
     """Drop a connector's log prefix from a printer log line.
 
@@ -273,16 +300,7 @@ def strip_connector_log_prefix(line):
     of unprefixed lines are kept: Klipper's own indentation is meaningful in the
     ``//`` response buffer.
     """
-    if line is None:
-        return None
-    text = str(line)
-    for prefix in CONNECTOR_LOG_PREFIXES:
-        if text.startswith(prefix):
-            text = text[len(prefix) :]
-            break
-    if not text.strip():
-        return None
-    return text
+    return connector_log_line(line)[1]
 
 
 # Klipper raises this when it cannot read printer.cfg. Seeing it in the terminal
