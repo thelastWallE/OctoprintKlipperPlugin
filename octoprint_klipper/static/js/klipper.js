@@ -82,43 +82,57 @@ $(function () {
       return parameters;
     };
 
-    // Connect/disconnect. OctoPrint 1.11's stock connect reads
-    // selectedPort/selectedBaudrate observables; 2.0's reads the connector
-    // parameters from the DOM. The panel now renders the connection_options
-    // block, so the DOM path works — but the serial connector's port input is
-    // not part of that block, so fall back to the plugin's configured port.
+    // OctoPrint's own connection dialog offers "Set as default connection
+    // settings"; this panel replaces that dialog, so the option has to live
+    // here too. Without it the chosen connector and its parameters are
+    // forgotten with the next browser session, and OctoPrint falls back to the
+    // default (serial) connector.
+    self.saveConnectionSettings = ko.observable(false);
+
+    // Connect a specific connector (OctoPrint 2.0) using the parameters
+    // rendered for it in this panel — connector parameters, the Moonraker API
+    // key included, exist only there. `defaults` fills in values the form does
+    // not hold (the Setup Wizard knows the configured host/port); secrets are
+    // never defaulted. OctoPrint 1.11 has no connectors and its stock connect
+    // reads selectedPort/selectedBaudrate.
+    self.connectViaConnector = function (connector, defaults) {
+      var cs = self.connectionState;
+      if (!cs.isErrorOrClosed() || cs.selectedPort || !connector) {
+        cs.connect();
+        return;
+      }
+      var parameters = collectConnectorParameters(connector);
+      _.each(defaults || {}, function (value, key) {
+        if (value !== undefined && value !== null && !parameters[key]) {
+          parameters[key] = value;
+        }
+      });
+      if (connector === "serial" && !parameters.port) {
+        parameters.port = self.settings.settings.plugins.klipper.connection.port();
+      }
+      var data = {
+        connector: connector,
+        parameters: parameters,
+        printerProfile: cs.currentProfile ? cs.currentProfile() : undefined,
+        autoconnect: false,
+      };
+      if (self.saveConnectionSettings()) {
+        data.save = true;
+      }
+      OctoPrint.connection.connect(data).done(function () {
+        // OctoPrint resets its own checkbox as well: saving is a one-off
+        // choice, not a permanent auto-save.
+        self.saveConnectionSettings(false);
+        cs.settings.requestData();
+        cs.settings.printerProfiles.requestData();
+      });
+    };
+
     self.connect = function () {
       var cs = self.connectionState;
-      if (cs.isErrorOrClosed()) {
-        if (cs.selectedPort) {
-          // OctoPrint 1.11: the stock connect uses selectedPort/selectedBaudrate
-          cs.connect();
-        } else {
-          // OctoPrint 2.0: connector-based connect
-          var connector = cs.selectedConnector();
-          if (!connector) {
-            cs.connect();
-            return;
-          }
-          var parameters = collectConnectorParameters(connector);
-          if (connector === "serial" && !parameters.port) {
-            parameters.port = self.settings.settings.plugins.klipper.connection.port();
-          }
-          OctoPrint.connection
-            .connect({
-              connector: connector,
-              parameters: parameters,
-              printerProfile: cs.currentProfile(),
-              autoconnect: false,
-            })
-            .done(function () {
-              cs.settings.requestData();
-              cs.settings.printerProfiles.requestData();
-            });
-        }
-      } else {
-        cs.connect();
-      }
+      self.connectViaConnector(
+        cs.selectedConnector ? cs.selectedConnector() : undefined,
+      );
     };
 
     self.levelingViewModel = parameters[3];
@@ -1002,13 +1016,15 @@ $(function () {
 
     self.onStartupComplete = function () {
       self._installSystemRestartHook();
+      // First: the notice must not get lost if one of the panel tweaks below
+      // throws on an unexpected DOM.
+      self._showMoonrakerNotice();
       self._applyConnectionPanelCollapse();
       self._applyMacrosSidebarCollapse();
       self._applyParsedMacrosSidebarCollapse();
       self._applyMacrosSidebarVisibility();
       self._applyParsedMacrosSidebarVisibility();
       self._installSidebarPanelGears();
-      self._showMoonrakerNotice();
     };
 
     // The backend checks for the Moonraker Connector at startup and renders
@@ -1611,10 +1627,36 @@ $(function () {
       var request = function (index) {
         if (restartType == "SYSTEMCOMMAND") {
           self._restartServiceRequest("");
-        } else if (restartType == "HOST") {
-          OctoPrint.control.sendGcode(self.settings.settings.plugins.klipper.configuration.restart_host_command());
-        } else if (restartType == "FIRMWARE") {
-          OctoPrint.control.sendGcode(self.settings.settings.plugins.klipper.configuration.restart_firmware_command());
+        } else if (restartType == "HOST" || restartType == "FIRMWARE") {
+          // Not OctoPrint.control.sendGcode(): that posts to
+          // /api/printer/command, which refuses to send while the printer is
+          // not operational (409) — exactly Klipper's state after a shutdown
+          // or a failed MCU connect, when FIRMWARE_RESTART is what clears it.
+          // Connectors forward the command over their own connection.
+          OctoPrint.plugins.klipper
+            .restartPrinter(restartType)
+            .done(function (response) {
+              var result = response.data || response;
+              if (result.status == "ok") {
+                self.consoleMessage(
+                  "debug",
+                  "sent restart command: " + result.command,
+                );
+              } else {
+                self.showPopUp(
+                  "error",
+                  gettext("Restarting Klipper failed"),
+                  result.message || "",
+                );
+              }
+            })
+            .fail(function (xhr) {
+              self.showPopUp(
+                "error",
+                gettext("Restarting Klipper failed"),
+                xhr.responseText || "",
+              );
+            });
         }
         if (index == 1) {
           self.saveOption("configuration", "confirm_reload", false);

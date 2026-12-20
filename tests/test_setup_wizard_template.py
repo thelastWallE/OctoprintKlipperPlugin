@@ -50,17 +50,69 @@ def test_the_required_sections_step_links_the_config_reference():
     )
 
 
-def test_status_verification_reads_the_backend_response_token():
-    """The token differs per connector (serial handshake error vs. log line).
+def test_the_serial_hint_uses_the_backend_response_token():
+    """The backend picks the text shown as the expected serial answer.
 
-    The backend picks it in ``expected_status_response()``; the wizard must use
-    that field. Matching the serial-only text over a connector would always
-    time out.
+    It is only a hint now (any reply verifies the connection), so the wizard
+    must still take it from ``expected_status_response()`` rather than
+    hardcoding the serial-only text.
     """
     source = JS.read_text(encoding="utf-8")
 
     assert "expected_status_response" in source
     assert "expected_status_error" not in source
+
+
+def test_status_verification_accepts_any_printer_reply():
+    """An error reply proves the connection too.
+
+    The serial handshake's "Unable to open config file" cannot be relied on —
+    it can arrive before the capture starts — and a printer in its error state
+    answers with "!! ..." instead. Waiting for one exact text timed out while
+    the terminal plainly showed replies.
+    """
+    source = JS.read_text(encoding="utf-8")
+
+    assert "var isPrinterResponse = function" in source
+    assert 'indexOf(">>> ") !== 0' in source
+    assert "if (isPrinterResponse(line))" in source
+    assert "line.indexOf(expected)" not in source
+
+
+def test_the_connect_step_offers_the_connection_method():
+    """The method is chosen inside the wizard, not in the panel behind it.
+
+    Opening the wizard must not require knowing that the connection panel has
+    to be set up first, so the step shows OctoPrint's connectors itself.
+    """
+    source = JS.read_text(encoding="utf-8")
+    html = TEMPLATE.read_text(encoding="utf-8")
+
+    assert "connectorChoices" in source
+    assert "connectorOptions" in source
+    assert "klipper_wizard_connector" in html
+    assert "$root.verifyConnector" in html
+
+
+def test_the_wizard_connector_starts_from_the_backend_state():
+    source = JS.read_text(encoding="utf-8")
+
+    assert "if (!self.verifyConnector() && s.connection)" in source
+
+
+def test_connect_and_verify_prefers_the_selected_method():
+    """The step's selector wins; panel selection and state are only fallbacks."""
+    source = JS.read_text(encoding="utf-8")
+
+    assert "self.verifyConnector() ||" in source
+    assert "connectViaConnector(connector, defaults)" in source
+
+
+def test_connect_and_verify_rereads_the_state_after_connecting():
+    """The state read before connecting can describe a different connector."""
+    source = JS.read_text(encoding="utf-8")
+
+    assert "_refreshThenSendStatus" in source
 
 
 def test_the_serial_step_is_gated_by_the_backend_serial_flag():

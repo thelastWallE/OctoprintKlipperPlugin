@@ -15,6 +15,8 @@ class _PluginInfo:
 def _stub_environment(plugin_self, moonraker_info):
     plugin_self._resolve_config_path = lambda: "/klipper_configs"
     plugin_self._resolve_baseconfig = lambda: "/klipper_configs/printer.cfg"
+    # No klippy.log by default; tests that need one override this.
+    plugin_self._resolve_logpath = lambda: "/nonexistent-klipper-logs"
     plugin_self._additional_ports_path = lambda: [
         "plugins",
         "serial_connector",
@@ -158,3 +160,70 @@ def test_reports_a_dangling_klipper_symlink_as_a_warning(plugin_self, monkeypatc
     assert serial["port_exists"] is False
     assert serial["check"]["status"] == "warning"
     assert serial["check"]["target"] == "/dev/pts/0"
+
+
+def _write_klippy_log(directory, content):
+    directory.mkdir(parents=True, exist_ok=True)
+    log = directory / "klippy.log"
+    log.write_text(content, encoding="utf-8")
+    return str(directory)
+
+
+def _point_at_klipper_dir(plugin_self, klipper_dir):
+    # A missing install path would win over the startup error (and hide it).
+    klipper_dir.mkdir(parents=True, exist_ok=True)
+
+    def get(path):
+        if list(path) == ["configuration", "klipper_path"]:
+            return str(klipper_dir)
+        return "/tmp/printer"
+
+    plugin_self._settings.get.side_effect = get
+
+
+def test_a_failed_klipper_start_is_reported_in_the_wizard(
+    plugin_self, tmp_path, monkeypatch
+):
+    """A running unit hid the real reason OctoPrint could not connect.
+
+    Moonraker (and its connector) reports the printer as errored, while the
+    service is "running" — the wizard has to look at klippy.log to name the
+    cause instead of showing a green "Klipper service is running".
+    """
+    _stub_environment(plugin_self, None)
+    monkeypatch.setattr("octoprint_klipper.platform.system", lambda: "Linux")
+    _point_at_klipper_dir(plugin_self, tmp_path / "klipper")
+    plugin_self._klipper_service_state = lambda: "running"
+    plugin_self._resolve_logpath = lambda: _write_klippy_log(
+        tmp_path / "logs",
+        "Starting Klippy...\n"
+        "Args: ['/home/sven/klipper/klippy/klippy.py', 'printer.cfg']\n"
+        "mcu 'mcu': Unable to connect\n"
+        "Error configuring printer\n",
+    )
+
+    state = KlipperPlugin._get_setup_wizard_state(plugin_self)
+
+    check = state["klipper"]["check"]
+    assert check["status"] == "error"
+    assert check["startup_error"] == "mcu 'mcu': Unable to connect"
+    assert "mcu 'mcu': Unable to connect" in check["reason"]
+
+
+def test_a_healthy_klippy_log_keeps_the_wizard_ok(plugin_self, tmp_path, monkeypatch):
+    _stub_environment(plugin_self, None)
+    monkeypatch.setattr("octoprint_klipper.platform.system", lambda: "Linux")
+    _point_at_klipper_dir(plugin_self, tmp_path / "klipper")
+    plugin_self._klipper_service_state = lambda: "running"
+    plugin_self._resolve_logpath = lambda: _write_klippy_log(
+        tmp_path / "logs",
+        "Args: ['/home/sven/klipper/klippy/klippy.py', 'printer.cfg']\n"
+        "Stats 1.0: gcodein=0 print_time=0.0 buffer_time=0.0\n",
+    )
+
+    state = KlipperPlugin._get_setup_wizard_state(plugin_self)
+
+    check = state["klipper"]["check"]
+    assert check["status"] == "ok"
+    assert check["startup_error"] is None
+

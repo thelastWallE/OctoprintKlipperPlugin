@@ -11,13 +11,13 @@ Open it from **Settings → OctoKlipper → Basic → Run Setup Wizard**.
 | # | Step | What it looks at |
 |---|---|---|
 | 1 | Environment | OctoPrint version, host OS |
-| 2 | Klipper host | Install path, the Klipper **service state**, and whether this platform can run Klipper at all |
+| 2 | Klipper host | Install path, the Klipper **service state**, the last start attempt from `klippy.log`, and whether this platform can run Klipper at all |
 | 3 | Config directory | Whether the config directory and base config resolve and exist |
 | 4 | Config tree | Walks `printer.cfg` and every `[include]`d file; reports missing includes |
 | 5 | Required sections | Which recommended sections are missing, and where they were found |
 | 6 | Serial port | Whether the Klipper virtual serial port is registered and present (**Skipped** when OctoPrint connects through another connector) |
 | 7 | Error handling | Whether OctoPrint is set to `cancel` (**Skipped** on a connector setup) |
-| 8 | Connect & verify | **Connect & send status** button: connects (if needed) and sends `status` automatically |
+| 8 | Connect & verify | **Connect & send status** button with a **Connection method** selector: chooses the connector and sends `status` automatically |
 | 9 | Slicer | Links to Klipper's slicer guidance |
 | 10 | Optional: Moonraker (experimental) | Whether the Moonraker Connector is installed |
 
@@ -70,6 +70,23 @@ The unit name is **derived from the configured
 platforms no command is run at all and the service item reads
 "not applicable on this platform".
 
+A running unit only proves that Klippy is alive. Klippy can also be up and yet
+in its **error** state — `mcu 'mcu': Unable to connect` leaves the printer in
+error until the cause is fixed and Klipper restarts, and connectors then only
+report "Klipper experienced an error during startup". The step therefore also
+reads the tail of `klippy.log` from the configured
+`configuration/logpath` and reports the fatal line of the **last** start
+attempt:
+
+| Last start attempt | Step status | Meaning |
+|---|---|---|
+| failed | Problem | e.g. `mcu 'mcu': Unable to connect` — fix the cause, then restart the service or run `FIRMWARE_RESTART` |
+| succeeded | — | The service state decides |
+
+Only the lines after the last `Starting Klippy...`/`Args:` banner are
+considered, so a failure an older attempt logged is not reported after a later,
+successful start (the log keeps it).
+
 ## The config tree check
 
 The check **starts at `printer.cfg`** and follows `[include ...]` directives
@@ -87,57 +104,59 @@ Sections are reported with a severity:
 
 ## Step 8 — what proves the connection
 
-On the **serial connector**, OctoPrint talks to Klipper over the virtual serial
-port. When it sends `status`, Klipper runs its startup config load. If
-`printer.cfg` cannot be read, Klipper reports:
+Every connector funnels printer replies into OctoPrint's terminal log, so **any
+reply proves the connection — an error reply included**. A printer whose config
+failed still answers (`!! mcu 'mcu': Unable to connect`, `ok`), and waiting for
+one specific text would report a working connection as a timeout.
+
+On the **serial connector** the usual answer is still worth knowing: when it
+sends `status`, Klipper runs its startup config load and, if `printer.cfg`
+cannot be read, reports
 
 ```
 Unable to open config file <path>
 ```
 
-**This error is the expected success signal** on the serial connector. It
-proves OctoPrint reached Klipper over the virtual serial port. The wizard states
-this explicitly and does not treat a matching message as a failure — only a
-*different* outcome (a timeout, or no response at all) is reported as a problem.
-
-**Connectors such as Moonraker** do not run that handshake, so the config-file
-error never appears there. Their logged responses do: the connector prefixes
-every printer response with `<<< `, and *any* such line counts as success — even
-an error reply proves that OctoPrint and Klipper are talking. The backend picks
-the token in `SetupWizard.expected_status_response()` and exposes it as
-`expected_status_response`; the wizard matches terminal lines against it.
+The wizard shows that text as a hint for serial setups, but does not require it.
+Connector logs prefix every line with `<<< ` (response), `>>> ` (command) or
+`... ` (continuation); sent commands do not count as replies. OctoPrint 1.11
+logs bare reply lines.
 
 ### Automated "Connect & send status"
 
 Rather than making the user do this manually in the Terminal tab, step 8 has a
 **"Connect & send status"** button that runs the whole check automatically,
 entirely in the browser (there is no backend endpoint for this — it drives
-OctoPrint's existing connection and terminal APIs directly):
+OctoPrint's existing connection and terminal APIs directly). The step also shows
+a **Connection method** selector with OctoPrint's connectors. It starts with the
+connector the wizard reports (live, else the saved default), so a configured
+setup needs no action; a setup that was only ever connected manually can be
+switched right there instead of closing the dialog and hunting for the connection
+panel first.
 
-1. If the connection is currently closed/in error, it triggers the same
-   connect logic as the sidebar's "Connect" button (handling both the 1.11
-   and 2.0 connection APIs) and waits up to 20 seconds for OctoPrint to report
+1. If the connection is currently closed/in error, it connects with the selected
+   method and reads that connector's parameters (host, port, the Moonraker API
+   key) from the connection form in the panel — the key never reaches the wizard
+   state. The step waits up to 20 seconds for OctoPrint to report
    `isOperational`.
 2. If a print is already in progress, nothing is sent — `status` would queue
    behind the print's g-code and could take a very long time to arrive,
    making a working connection look like a failure. The wizard reports this
    instead of waiting.
-3. Otherwise it sends `status` via `OctoPrint.control.sendGcode("status")` and
+3. Once connected, it re-reads its state so the rest of the check describes the
+   connection that is actually up (serial connector vs. another connector).
+4. It then sends `status` via `OctoPrint.control.sendGcode("status")` and
    watches the terminal's live data stream (the same `logs` the core Terminal
    tab renders, via a `fromCurrentData` hook) for up to 10 seconds.
-4. As soon as a line containing the expected token arrives (the config-file
-   error on the serial connector, a `<<< ` response line on a connector), the
-   check finishes immediately and reports success — it does not wait out the
-   rest of the timeout.
-5. If no matching line arrives within 10 seconds, it reports a timeout instead
-   (hinting to check the Klipper service and the connection settings); if the
-   initial connect attempt never reaches `isOperational` within 20 seconds, it
-   reports a connect failure instead.
+5. As soon as a reply arrives, the check finishes immediately and reports
+   success — it does not wait out the rest of the timeout.
+6. If no reply arrives within 10 seconds, it reports a timeout instead (hinting
+   to check the Klipper service and the connection settings); if the initial
+   connect attempt never reaches `isOperational` within 20 seconds, it reports a
+   connect failure instead.
 
 The captured terminal lines are shown live in the step so the raw exchange is
-visible, not just the final verdict. The step runs for **every** connector: on
-the serial connector it waits for the config-file error, on a connector for the
-first logged printer response.
+visible, not just the final verdict.
 
 ## Fixes the wizard can apply
 
@@ -423,6 +442,14 @@ inputs inside it.
 
 As a side effect, the serial connector's own port and baudrate dropdowns are now
 rendered in the panel too.
+
+The panel also carries OctoPrint's **Set as default connection settings**
+checkbox. The core dialog has it, and without it the chosen connector and its
+parameters (e.g. Moonraker's host/port) are forgotten with the next browser
+session: OctoPrint then falls back to the default connector, and the Setup
+Wizard would describe and verify that one instead of the setup that is actually
+used. Like OctoPrint, the checkbox clears itself after a successful connect, so
+saving stays a one-off choice.
 
 OctoPrint 1.11 has no `connection_options` templates at all, so the block is
 skipped there and the panel is unchanged.

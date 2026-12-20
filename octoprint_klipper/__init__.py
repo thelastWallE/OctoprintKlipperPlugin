@@ -134,7 +134,6 @@ class KlipperPlugin(
         self._octoklipper_logger = logging.getLogger("octoprint.plugins.klipper.debug")
         self._get_throttled = lambda: False
         self._install_task = None
-        self._moonraker_info = None
         self._printer_callback = None
 
     # -- Startup Plugin
@@ -401,14 +400,14 @@ class KlipperPlugin(
         OctoKlipper works through the connector (its gcode log is read by
         ``handle_printer_log_line``), but the connector is still experimental
         and only targets OctoPrint 2.0, so the user should know both before
-        wondering about rough edges. The plugin info is kept for the UI, which
-        renders a localized note for clients that connect after the startup
-        message went out (nobody is connected yet when the server starts).
+        wondering about rough edges. The UI renders its own copy of the note
+        through ``get_template_vars``, which looks the plugin up per render
+        (clients connect after the startup message went out — nobody is
+        connected yet when the server starts).
         """
-        self._moonraker_info = self._plugin_manager.get_plugin_info(
-            SetupWizard.MOONRAKER_CONNECTOR_ID
+        notice = SetupWizard.moonraker_startup_notice(
+            self._plugin_manager.get_plugin_info(SetupWizard.MOONRAKER_CONNECTOR_ID)
         )
-        notice = SetupWizard.moonraker_startup_notice(self._moonraker_info)
         if not notice:
             return
 
@@ -736,6 +735,13 @@ class KlipperPlugin(
         resolved_logpath = os.path.join(self._resolve_logpath(), "klippy.log")
         resolved_config_path = self._resolve_config_path()
         resolved_baseconfig = self._resolve_baseconfig()
+        # Rendered per page, so ask the plugin manager instead of reusing the
+        # startup snapshot: a connector installed while OctoKlipper runs (or a
+        # startup lookup that ran before it was registered) must still show the
+        # notice, and an uninstalled one must drop it.
+        moonraker_info = self._plugin_manager.get_plugin_info(
+            SetupWizard.MOONRAKER_CONNECTOR_ID
+        )
         return {
             "max_upload_size": MAX_UPLOAD_SIZE,
             "max_upload_size_str": get_formatted_size(MAX_UPLOAD_SIZE),
@@ -749,12 +755,8 @@ class KlipperPlugin(
             "resolved_config_path_exists": os.path.isdir(resolved_config_path),
             "resolved_baseconfig": resolved_baseconfig,
             "resolved_baseconfig_exists": os.path.isfile(resolved_baseconfig),
-            "moonraker_notice": SetupWizard.moonraker_startup_notice(
-                getattr(self, "_moonraker_info", None)
-            ),
-            "moonraker_notice_version": SetupWizard.moonraker_version(
-                getattr(self, "_moonraker_info", None)
-            ),
+            "moonraker_notice": SetupWizard.moonraker_startup_notice(moonraker_info),
+            "moonraker_notice_version": SetupWizard.moonraker_version(moonraker_info),
         }
 
     # -- Asset Plugin
@@ -951,7 +953,10 @@ class KlipperPlugin(
             # add lines with // to a buffer
             self._message = self._message + line.strip("/")
         elif "!!" in line:
-            msg = line.strip("!")
+            # Connector state errors arrive as "!!! <text>" (Klipper's own are
+            # "!! <text>"), so the marks and their padding are not part of the
+            # message.
+            msg = line.strip("! ")
             logger.log_error(self, msg, only_logging=False)
             self.write_parsing_response_buffer()
         else:
@@ -1017,6 +1022,7 @@ class KlipperPlugin(
             saveVariable=["name", "value"],
             getSetupWizardState=[],
             applySetupWizard=["action"],
+            restartPrinter=["restartType"],
         )
 
     def _resolve_logpath(self, logpath=None):
@@ -1117,11 +1123,21 @@ class KlipperPlugin(
         # directory may be a source checkout that can never actually run, so the
         # host check reports that rather than a misleading "found".
         klipper_path_exists = os.path.isdir(klipper_path)
+        # A running unit only proves Klippy is alive, not that it configured the
+        # printer: over a connector the failure surfaces as a generic "error
+        # during startup" line, so the reason is read from klippy.log.
+        startup_error = SetupWizard.klipper_startup_error(
+            KlipperLogAnalyzer.tail_file(
+                os.path.join(self._resolve_logpath(), "klippy.log"),
+                SetupWizard.KLIPPER_LOG_TAIL_LINES,
+            )
+        )
         klipper_host = SetupWizard.check_klipper_host(
             platform.system(),
             klipper_path,
             klipper_path_exists,
             self._klipper_service_state(),
+            startup_error,
         )
 
         moonraker_info = self._plugin_manager.get_plugin_info(
@@ -1296,6 +1312,34 @@ class KlipperPlugin(
             status="error", message=gettext("Unknown setup wizard action.")
         )
 
+    def _send_restart_command(self, restart_type):
+        """Send the configured host/firmware restart command to the printer.
+
+        OctoPrint's ``/api/printer/command`` refuses everything with 409 while
+        the printer is not operational — exactly the state Klipper is in after a
+        shutdown or a failed MCU connect, and exactly when FIRMWARE_RESTART is
+        what clears it. Connectors forward the command over their own
+        connection, so it reaches Klipper either way.
+        """
+        if restart_type not in ("HOST", "FIRMWARE"):
+            return flask.jsonify(
+                status="error", message=gettext("Unknown restart type.")
+            )
+        setting = RESTART_COMMAND_SETTINGS[restart_type]
+        if not Permissions.PLUGIN_KLIPPER_CONFIG.can():
+            flask.abort(403)
+        command = self._settings.get(["configuration", setting])
+        if not command:
+            return flask.jsonify(
+                status="error",
+                message=gettext("No restart command is configured."),
+            )
+        self._printer.commands(command)
+        logger.log_info(
+            self, "Sent restart command: {}".format(command), only_logging=False
+        )
+        return flask.jsonify(status="ok", command=command)
+
     def on_api_command(self, command, data):
         if command == "listLogFiles":
             files = []
@@ -1357,6 +1401,8 @@ class KlipperPlugin(
             return flask.jsonify(self._get_setup_wizard_state())
         elif command == "applySetupWizard":
             return self._apply_setup_wizard(data)
+        elif command == "restartPrinter":
+            return self._send_restart_command(data.get("restartType"))
         elif command == "getKlipperMacros":
             # Honour the "Parse macros from printer.cfg" setting server-side
             # so the config tree (and its includes) is only walked when

@@ -54,7 +54,7 @@
 
             <!-- ko if: expectedError -->
             <div class="klipper-wizard-expected">
-                <strong>{{ _('This error message is expected — it proves the connection works:') }}</strong>
+                <strong>{{ _('The usual answer over the virtual serial port:') }}</strong>
                 <pre data-bind="text: expectedError"></pre>
                 <span class="help-block">{{ _('Klipper reports this when it cannot read printer.cfg. Seeing it in the Terminal after sending "status" means OctoPrint reached Klipper over the virtual serial port.') }}</span>
             </div>
@@ -62,6 +62,14 @@
 
             <!-- ko if: isConnectVerify -->
             <div class="klipper-wizard-connect-verify">
+                <!-- The method is chosen right here: the wizard is a dialog and
+                     its user must not have to know that the connection panel
+                     has to be set up before opening it. -->
+                <!-- ko if: $root.connectorChoices().length > 1 -->
+                <label for="klipper_wizard_connector">{{ _('Connection method') }}</label>
+                <select id="klipper_wizard_connector" class="input-block-level"
+                    data-bind="options: $root.connectorChoices, optionsText: 'name', optionsValue: 'connector', value: $root.verifyConnector, enable: !$root.connectVerify.running() && $root.connectionState.isErrorOrClosed() && $root.loginState.isUser()"></select>
+                <!-- /ko -->
                 <button class="btn btn-small btn-primary"
                     data-bind="click: $root.connectAndVerify, enable: !$root.connectVerify.running() && $root.loginState.isUser()">
                     <i class="icon-plug" data-bind="css: { 'klipper-spin': $root.connectVerify.running() }"></i>
@@ -70,19 +78,19 @@
 
                 <!-- ko if: $root.connectVerify.outcome() === 'matched' -->
                 <div class="klipper-wizard-expected" style="margin-top: 6px;">
-                    <strong>{{ _('Success — the expected response was received. The connection works.') }}</strong>
+                    <strong>{{ _('Success — Klipper replied. The connection works.') }}</strong>
                 </div>
                 <!-- /ko -->
 
                 <!-- ko if: $root.connectVerify.outcome() === 'timeout' -->
                 <div class="klipper-wizard-warning" style="margin-top: 6px;">
-                    {{ _('No response was received in time. Check that the Klipper service is running and the configured port is correct.') }}
+                    {{ _('No reply was received in time. Check that the Klipper service is running and that the connection settings above are correct.') }}
                 </div>
                 <!-- /ko -->
 
                 <!-- ko if: $root.connectVerify.outcome() === 'connect-failed' -->
                 <div class="klipper-wizard-warning" style="margin-top: 6px;">
-                    {{ _('Could not connect in time. Check the serial port and connection settings above.') }}
+                    {{ _('Could not connect in time. Check the connection method and the parameters set up in the connection panel.') }}
                 </div>
                 <!-- /ko -->
 

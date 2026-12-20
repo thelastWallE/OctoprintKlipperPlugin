@@ -28,10 +28,28 @@ $(function () {
     self.loadError = ko.observable("");
     self.state = ko.observable(null);
 
+    // The connection method the "Connect & verify" step uses. It is shown as
+    // a selector right in the step, so nobody has to know that the connection
+    // panel has to be set up first: it starts with the connector the wizard
+    // state reports and can be changed before connecting.
+    self.verifyConnector = ko.observable(null);
+    self.connectorChoices = ko.pureComputed(function () {
+      var cs = self.connectionState;
+      if (!cs || !cs.connectorOptions) return [];
+      return _.map(cs.connectorOptions(), function (option) {
+        return { connector: option.connector, name: option.name };
+      });
+    });
+
+    self.verifyConnector.subscribe(function () {
+      if (self.state()) {
+        self.steps(buildSteps(self.state()));
+      }
+    });
+
     // "Connect & verify" step: connects (if needed) and sends "status",
-    // then watches the terminal for the expected answer — Klipper's
-    // "Unable to open config file" on the serial handshake, or any logged
-    // printer response over a connector. See connectAndVerify() below.
+    // then watches the terminal for a reply — any reply proves the connection,
+    // an error reply included. See connectAndVerify() below.
     var CONNECT_TIMEOUT_MS = 20000;
     var VERIFY_TIMEOUT_MS = 10000;
 
@@ -53,6 +71,14 @@ $(function () {
       }
     });
 
+    // Any line the printer sent back proves the connection — including an
+    // error reply ("!! ..."), because Klipper answers even when its config is
+    // broken. Connector logs prefix the direction, so a sent command (">>> ")
+    // is not a reply; OctoPrint 1.11 logs bare reply lines.
+    var isPrinterResponse = function (line) {
+      return !!line && line.indexOf(">>> ") !== 0;
+    };
+
     // Only processes terminal lines while a verification is in progress
     // (self._capturing); otherwise this is a no-op on every "current" push.
     self._capturing = false;
@@ -61,18 +87,17 @@ $(function () {
 
     self.fromCurrentData = function (data) {
       if (!self._capturing || !data || !data.logs) return;
-      var expected = self.state() ? self.state().expected_status_response : "";
       var matched = false;
       _.each(data.logs, function (line) {
         self._capturedLines.push(line);
-        if (expected && line.indexOf(expected) !== -1) {
+        if (isPrinterResponse(line)) {
           matched = true;
         }
       });
       self.connectVerify.lines(self._capturedLines.slice(-20));
-      // Finish as soon as the expected response arrives instead of waiting
-      // out the full timeout — the user shouldn't have to watch a spinner
-      // for a result we already have.
+      // Finish as soon as a reply arrives instead of waiting out the full
+      // timeout — the user shouldn't have to watch a spinner for a result we
+      // already have.
       if (matched) {
         self._finishVerify("matched");
       }
@@ -110,7 +135,7 @@ $(function () {
         settled = true;
         sub.dispose();
         window.clearTimeout(timeoutHandle);
-        self._sendStatusAndWatch();
+        self._refreshThenSendStatus();
       });
       var timeoutHandle = window.setTimeout(function () {
         if (settled) return;
@@ -118,6 +143,40 @@ $(function () {
         sub.dispose();
         self._finishVerify("connect-failed");
       }, CONNECT_TIMEOUT_MS);
+    };
+
+    // The state was read before connecting, so it still describes whatever was
+    // configured then — re-read it so the rest of the check describes the
+    // connection that is actually up.
+    self._refreshThenSendStatus = function () {
+      var request = self.refresh();
+      request.done(function () {
+        self._sendStatusAndWatch();
+      });
+      request.fail(function () {
+        self._sendStatusAndWatch();
+      });
+    };
+
+    // Connect with the method selected in the step. It starts with the
+    // connector the wizard state reports, so the common case needs no action;
+    // the panel selection and the state are only fallbacks for a state that
+    // could not be read. The connector's parameters (host, port, API key) only
+    // exist in the panel form, so they are read from there; the state only
+    // supplies host/port, never a secret.
+    self._connectForVerify = function () {
+      var s = self.state();
+      var connection = (s && s.connection) || {};
+      var cs = self.connectionState;
+      var connector =
+        self.verifyConnector() ||
+        (cs.selectedConnector ? cs.selectedConnector() : undefined) ||
+        connection.connector;
+      var defaults =
+        connector === connection.connector
+          ? { host: connection.host, port: connection.port }
+          : {};
+      self.klipperViewModel.connectViaConnector(connector, defaults);
     };
 
     self.connectAndVerify = function () {
@@ -129,7 +188,7 @@ $(function () {
       var cs = self.connectionState;
       if (cs.isErrorOrClosed()) {
         self.connectVerify.phase("connecting");
-        self.klipperViewModel.connect();
+        self._connectForVerify();
         self._waitForConnection();
       } else if (cs.isPrinting && cs.isPrinting()) {
         // Sending "status" would queue behind the running print's gcode and
@@ -137,7 +196,7 @@ $(function () {
         // failure — so skip it while a print is in progress.
         self._finishVerify("printing");
       } else {
-        self._sendStatusAndWatch();
+        self._refreshThenSendStatus();
       }
     };
 
@@ -520,22 +579,27 @@ $(function () {
 
       // 8. Connect & verify. Responses reach OctoKlipper over every connector
       // (serial through the gcode received hook, other connectors through their
-      // printer log), so "status" is always verifiable here — but the answer
-      // that proves it differs: the serial handshake logs a config-file error,
-      // while connectors log any printer response.
+      // printer log), so "status" is always verifiable here — any reply proves
+      // the connection, including an error reply (Klipper answers even when
+      // its config is broken). The method used is selectable in the step.
+      var verifyConnector = self.verifyConnector() || s.connection.connector;
+      var verifyUsesSerial = !verifyConnector || verifyConnector === "serial";
       var connectVerifyDetail =
         gettext(
           'Click "Connect & send status" to connect (if needed) and send "status" automatically.',
         ) +
         " " +
-        (usesSerial
-          ? gettext("An error about the config file is the expected result.")
-          : gettext(
-              "Any answer from Klipper confirms the connection — even an error reply.",
-            ));
+        gettext(
+          "Any reply from Klipper confirms the connection — even an error reply.",
+        );
       steps.push(
         step("info", gettext("Connect & verify"), connectVerifyDetail, {
-          expectedError: usesSerial ? s.expected_status_response : null,
+          // The hint is only valid while the chosen connector is the one the
+          // state describes; switching the method hides it.
+          expectedError:
+            verifyUsesSerial && verifyConnector === s.connection.connector
+              ? s.expected_status_response
+              : null,
           isConnectVerify: true,
         }),
       );
@@ -571,11 +635,14 @@ $(function () {
     self.refresh = function () {
       self.loading(true);
       self.loadError("");
-      OctoPrint.plugins.klipper
-        .getSetupWizardState()
+      var request = OctoPrint.plugins.klipper.getSetupWizardState();
+      request
         .done(function (response) {
           var s = response.data || response;
           self.state(s);
+          if (!self.verifyConnector() && s.connection) {
+            self.verifyConnector(s.connection.connector);
+          }
           self.steps(buildSteps(s));
         })
         .fail(function () {
@@ -584,6 +651,7 @@ $(function () {
         .always(function () {
           self.loading(false);
         });
+      return request;
     };
 
     self.applyFix = function (s) {

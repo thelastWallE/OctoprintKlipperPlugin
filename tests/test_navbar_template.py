@@ -52,7 +52,6 @@ def test_navbar_escapes_the_notice(render_navbar):
 def test_template_vars_match_the_prefix_octoprint_uses(plugin_self):
     from octoprint_klipper import KlipperPlugin
 
-    plugin_self._moonraker_info = {"version": "0.1.2"}
     plugin_self._resolve_logpath.return_value = "C:/tmp"
     plugin_self._resolve_config_path.return_value = "C:/tmp"
     plugin_self._resolve_baseconfig.return_value = "C:/tmp"
