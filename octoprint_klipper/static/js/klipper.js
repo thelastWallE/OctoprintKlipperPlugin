@@ -338,11 +338,11 @@ $(function () {
             self.host_version(response.data.klipper_version);
             self.host_remote_version(response.data.latest_klipper_remote_tag);
             self.host_remote_version_date(response.data.latest_klipper_remote_tag_date);
-            self.logMessage(null, null, `<b>${gettext("Hostversion installed:")}</b> ${self.host_version()}`);
+            self.logMessage(null, null, "<b>" + gettext("Installed Host Version:") + "</b> " + self.host_version());
             self.logMessage(
               null,
               null,
-              `<b>${gettext("Hostversion available:")}</b> ${self.host_remote_version()}`,
+              "<b>" + gettext("Available Host Version:") + "</b> " + self.host_remote_version(),
             );
           } else {
             // logMessage with type "error" already shows a popup, so we don't
@@ -1152,7 +1152,7 @@ $(function () {
             self.logMessage(
               data.time,
               data.subtype,
-              "<b>" + gettext("Hostversion installed:") + "</b> " + _.escape(data.payload),
+              "<b>" + gettext("Installed Host Version:") + "</b> " + _.escape(data.payload),
             );
             self.shortStatus(data.payload, data.subtype);
             self.consoleMessage(data.subtype, data.payload);
