@@ -863,8 +863,8 @@ class KlipperPlugin(
                 )
                 logger.log_info(
                     self,
-                    "Firmware version: {}".format(printerInfo["FIRMWARE_VERSION"]),
-                    only_logging=False,
+                    "Hostversion installed: {}".format(printerInfo["FIRMWARE_VERSION"]),
+                    only_logging=True,
                 )
         elif "// probe" in line or "// Failed to verify BLTouch" in line:
             msg = line.strip("/")

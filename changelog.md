@@ -1,3 +1,4 @@
+2026-12-20: host version log messages in the OctoKlipper Messages log now use "Hostversion installed:" and "Hostversion available:" labels, replacing the raw version and "Firmware version:" lines
 2026-12-20: the System menu's "Restart Klipper" command now runs the configured service restart command and prompts for the sudo password when one is required (#85)
 2026-12-11: PID Tuning lists the heaters and extruders found in printer.cfg (including its includes) in a drop-down, so the HEATER= name no longer has to be typed; manual entry is still available when none are detected
 v0.5.1
