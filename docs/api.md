@@ -426,6 +426,16 @@ Method: POST
 
 Restarts the Klipper service using the configured restart command.
 
+Request body (JSON, optional):
+
+    {
+      "password": "optional sudo password"
+    }
+
+If sudo requires a password and no credentials are cached, the response is
+`{"status": "password_required"}`. Retry with the sudo password in the request
+body to cache the credentials (via `sudo -S -v`) and run the configured command.
+
 Example Response:
 
     {

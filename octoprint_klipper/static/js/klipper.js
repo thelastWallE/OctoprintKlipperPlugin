@@ -155,6 +155,11 @@ $(function () {
     self.installDialog = undefined;
     self.installOutput = undefined;
 
+    self.restartPassword = ko.observable("");
+    self.restartPasswordDialog = undefined;
+    self._pendingServiceRestart = null;
+    self._systemRestartHookInstalled = false;
+
     self.log = ko.observableArray([]);
     self.plainLogLines = ko.observableArray([]);
 
@@ -897,6 +902,10 @@ $(function () {
     self.onStartup = function () {
       self.installDialog = $("#klipper_install_dialog");
       self.installOutput = $("#klipper_install_dialog_output");
+      self.restartPasswordDialog = $("#klipper_restart_password_dialog");
+      self.restartPasswordDialog.on("hidden", function () {
+        self._cancelPendingServiceRestart();
+      });
     };
 
     self._markInstallWorking = function (title, line) {
@@ -992,6 +1001,7 @@ $(function () {
     };
 
     self.onStartupComplete = function () {
+      self._installSystemRestartHook();
       self._applyConnectionPanelCollapse();
       self._applyMacrosSidebarCollapse();
       self._applyParsedMacrosSidebarCollapse();
@@ -1606,21 +1616,7 @@ $(function () {
       // }
       var request = function (index) {
         if (restartType == "SYSTEMCOMMAND") {
-          OctoPrint.plugins.klipper
-            .restartKlipper()
-            .done(function (response) {
-              self.consoleMessage("debug", "restartingKlipper: " + response.status);
-              if (response.status == "success") {
-                self.showPopUp("success", gettext("Restarted Klipper"), "command: " + response.data.command);
-                self.checkForKlipperUpdate();
-              } else {
-                self.showPopUp("error", gettext("Restarting Klipper failed"), response.error.message);
-              }
-            })
-            .fail(function (response) {
-              self.consoleMessage("debug", "restartingKlipper");
-              self.showPopUp("error", gettext("Restarting Klipper failed"), response.responseText);
-            });
+          self._restartServiceRequest("");
         } else if (restartType == "HOST") {
           OctoPrint.control.sendGcode(self.settings.settings.plugins.klipper.configuration.restart_host_command());
         } else if (restartType == "FIRMWARE") {
@@ -1631,12 +1627,20 @@ $(function () {
         }
       };
 
+      var commandSetting = {
+        HOST: "restart_host_command",
+        FIRMWARE: "restart_firmware_command",
+        SYSTEMCOMMAND: "restart_service_system_command",
+      }[restartType];
+      var commandToUse = commandSetting
+        ? self.settings.settings.plugins.klipper.configuration[commandSetting]()
+        : "";
       var html =
         "<h4>" +
         gettext("All ongoing Prints will be stopped!") +
         "</h4><br>" +
         gettext("Command to be used: ") +
-        self.settings.settings.plugins.klipper.configuration.restart_service_system_command();
+        commandToUse;
 
       if (self.settings.settings.plugins.klipper.configuration.confirm_reload() == true) {
         showConfirmationDialog({
@@ -1652,6 +1656,122 @@ $(function () {
       } else {
         request(0);
       }
+    };
+
+    /**
+     * Ask the backend to restart the Klipper service. When sudo has no cached
+     * credentials the backend answers with "password_required"; show the sudo
+     * password dialog and retry with the password once the user supplied it.
+     */
+    self._restartServiceRequest = function (password, deferred, options) {
+      options = options || {};
+      deferred = deferred || $.Deferred();
+
+      OctoPrint.plugins.klipper
+        .restartKlipper(password || "")
+        .done(function (response) {
+          if (response.status == "password_required") {
+            if (self.restartPasswordDialog && self.restartPasswordDialog.length) {
+              self._pendingServiceRestart = { deferred: deferred, options: options };
+              self.restartPassword("");
+              self.restartPasswordDialog.modal("show");
+            } else {
+              if (!options.silent) {
+                self.showPopUp("error", gettext("Restarting Klipper failed"), "");
+              }
+              deferred.reject({ responseText: "" });
+            }
+            return;
+          }
+
+          if (response.status == "success") {
+            if (!options.silent) {
+              self.consoleMessage("debug", "restartingKlipper: " + response.status);
+              self.showPopUp("success", gettext("Restarted Klipper"), "command: " + response.data.command);
+              self.checkForKlipperUpdate();
+            }
+            deferred.resolve(response);
+          } else {
+            var message = response.error ? response.error.message : "";
+            if (!options.silent) {
+              self.showPopUp("error", gettext("Restarting Klipper failed"), message);
+            }
+            deferred.reject({ responseText: message });
+          }
+        })
+        .fail(function (response) {
+          if (!options.silent) {
+            self.consoleMessage("debug", "restartingKlipper");
+            self.showPopUp("error", gettext("Restarting Klipper failed"), response.responseText);
+          }
+          deferred.reject({ responseText: response.responseText });
+        });
+
+      return deferred.promise();
+    };
+
+    self.restartServiceWithPassword = function () {
+      var password = self.restartPassword();
+      self.restartPassword("");
+      var pending = self._pendingServiceRestart;
+      self._pendingServiceRestart = null;
+      if (self.restartPasswordDialog) {
+        self.restartPasswordDialog.modal("hide");
+      }
+
+      self.confirmPasswordTransmission().done(function (ok) {
+        if (!ok) {
+          if (pending) {
+            if (!pending.options.silent) {
+              self.showPopUp("error", gettext("Restarting Klipper failed"), "");
+            }
+            pending.deferred.reject({ responseText: "" });
+          }
+          return;
+        }
+        if (pending) {
+          self._restartServiceRequest(password, pending.deferred, pending.options);
+        } else {
+          self._restartServiceRequest(password);
+        }
+      });
+    };
+
+    self._cancelPendingServiceRestart = function () {
+      var pending = self._pendingServiceRestart;
+      self._pendingServiceRestart = null;
+      self.restartPassword("");
+      if (pending) {
+        if (!pending.options.silent) {
+          self.showPopUp("error", gettext("Restarting Klipper failed"), "");
+        }
+        pending.deferred.reject({ responseText: "" });
+      }
+    };
+
+    self._installSystemRestartHook = function () {
+      if (self._systemRestartHookInstalled) return;
+      if (!OctoPrint.system || typeof OctoPrint.system.executeCommand !== "function") return;
+      self._systemRestartHookInstalled = true;
+
+      var originalExecuteCommand = OctoPrint.system.executeCommand;
+      OctoPrint.system.executeCommand = function (source, action, opts) {
+        if (source === "plugin" && action === "klipper:octoklipper_restart") {
+          // The system menu command is executed by OctoPrint through a shell,
+          // where sudo cannot prompt for a password and G-code commands are not
+          // shell commands. Route it through the selected restart type.
+          var restartType = self.settings.settings.plugins.klipper.configuration.reload_used();
+          if (restartType === "SYSTEMCOMMAND") {
+            return self._restartServiceRequest("", undefined, { silent: true });
+          }
+          var commandSetting =
+            restartType === "FIRMWARE" ? "restart_firmware_command" : "restart_host_command";
+          return OctoPrint.control.sendGcode(
+            self.settings.settings.plugins.klipper.configuration[commandSetting](),
+          );
+        }
+        return originalExecuteCommand.apply(this, arguments);
+      };
     };
 
     /**

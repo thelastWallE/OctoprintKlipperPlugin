@@ -64,8 +64,16 @@
     return this.base.postJson(this.url + "config/saveParsedMacros", { parsedMacros: parsedMacros }, opts);
   };
 
-  OctoKlipperClient.prototype.restartKlipper = function (opts) {
-    return this.base.post(this.url + "restart", opts);
+  OctoKlipperClient.prototype.restartKlipper = function (password, opts) {
+    if (typeof password === "object" && password !== null) {
+      opts = password;
+      password = undefined;
+    }
+    var data = {};
+    if (password) {
+      data.password = password;
+    }
+    return this.base.postJson(this.url + "restart", data, opts);
   };
 
   OctoKlipperClient.prototype.checkKlipperUpdate = function (remote, opts) {

@@ -68,6 +68,24 @@ from .modules import SetupWizard
 MAX_UPLOAD_SIZE = 5 * 1024 * 1024  # 5Mb
 _FILE_DESTINATION = "klipper_configs"
 
+RESTART_COMMAND_SETTINGS = {
+    "HOST": "restart_host_command",
+    "FIRMWARE": "restart_firmware_command",
+    "SYSTEMCOMMAND": "restart_service_system_command",
+}
+
+
+def _sudo_password_required(output):
+    """Whether a failed command only failed because sudo had no password."""
+    text = (output or "").lower()
+    return (
+        "a password is required" in text
+        or "a terminal is required to read the password" in text
+        or "no tty present" in text
+        or "no askpass program specified" in text
+    )
+
+
 # Set here the actual settings version
 # The automatic migration process needs this
 SETTINGS_VERSION = 7
@@ -2196,8 +2214,30 @@ class KlipperPlugin(
                 )
             )
 
+        data = flask.request.get_json(silent=True) or {}
+        sudo_password = data.get("password", "")
+
         # Restart klippy to reload config
-        output, success = extra.execute_command(self, restart_service_system_command)
+        if sudo_password:
+            success = extra.execute_command_stream(
+                self,
+                "sudo -S -v",
+                lambda line, stream: None,
+                stdin_data=sudo_password + "\n",
+            )
+            if success:
+                output, success = extra.execute_command(
+                    self, restart_service_system_command
+                )
+            else:
+                output = "Invalid sudo password or sudo not available"
+        else:
+            output, success = extra.execute_command(
+                self, restart_service_system_command
+            )
+            if not success and _sudo_password_required(output):
+                return flask.jsonify(dict(status="password_required"))
+
         if success:
             logger.log_info(self, "Restarting Klipper.", only_logging=False)
             return flask.jsonify(
@@ -2548,20 +2588,23 @@ class KlipperPlugin(
         return self._file_manager.folder_exists(origin, foldername)
 
     def get_additional_commands(self, *args, **kwargs):
+        restart_type = self._settings.get(["configuration", "reload_used"]) or "HOST"
+        setting = RESTART_COMMAND_SETTINGS.get(restart_type)
+        if setting is None:
+            setting = RESTART_COMMAND_SETTINGS["HOST"]
+        command = self._settings.get(["configuration", setting])
         return [
             {
                 "name": gettext("Restart Klipper"),
                 "action": "octoklipper_restart",
-                "command": self._settings.get(
-                    ["configuration", "restart_host_command"]
-                ),
+                "command": command,
                 "ignore": False,
                 "confirm": "<h3><center><b>"
                 + gettext("You are about to restart Klipper!")
                 + "<br>"
                 + gettext("This will stop ongoing prints!")
                 + "</b></center></h3><br>Command = "
-                + self._settings.get(["configuration", "restart_host_command"])
+                + command
                 + "",
             }
         ]
