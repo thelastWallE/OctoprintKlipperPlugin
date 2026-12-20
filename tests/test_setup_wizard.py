@@ -702,14 +702,15 @@ class TestCheckMoonraker:
         warning = SetupWizard.check_moonraker(None)["warning"]
         assert SetupWizard.MOONRAKER_CONNECTOR_VERSION in warning
 
-    def test_warning_says_octoklipper_is_not_designed_for_it(self):
+    def test_warning_says_octoklipper_works_through_the_connector(self):
         warning = SetupWizard.check_moonraker(None)["warning"]
-        assert "OctoKlipper is not yet designed for it" in warning
+        assert "OctoKlipper works through it" in warning
 
-    def test_warning_says_the_connector_is_incompatible_with_octoklipper(self):
-        """The connector's README declares it incompatible; see docs."""
+    def test_warning_no_longer_claims_incompatibility(self):
+        """OctoKlipper reads the connector's printer log; see handle_printer_log_line."""
         warning = SetupWizard.check_moonraker(None)["warning"]
-        assert "not compatible with OctoKlipper" in warning
+        assert "not compatible" not in warning
+        assert "cannot be used together" not in warning
 
     def test_default_port_is_7125(self):
         assert SetupWizard.check_moonraker(None)["port"] == 7125
@@ -723,13 +724,48 @@ class TestMoonrakerStartupNotice:
         notice = SetupWizard.moonraker_startup_notice({"version": "0.1.2"})
         assert "0.1.2" in notice
 
-    def test_notice_states_the_incompatibility(self):
+    def test_notice_states_support_instead_of_incompatibility(self):
         notice = SetupWizard.moonraker_startup_notice({"version": "0.1.2"})
-        assert "cannot be used together" in notice
+        assert "cannot be used together" not in notice
+        assert "supported" in notice.lower()
 
-    def test_notice_states_the_planned_feature_branch(self):
+    def test_notice_keeps_the_experimental_note(self):
         notice = SetupWizard.moonraker_startup_notice({"version": "0.1.2"})
-        assert "feature branch" in notice
+        assert "development" in notice
+
+
+class TestMoonrakerWarning:
+    def test_warning_states_support_instead_of_incompatibility(self):
+        warning = SetupWizard.moonraker_warning("0.1.2")
+        assert "0.1.2" in warning
+        assert "not compatible" not in warning
+        assert "works through it" in warning
+
+
+class TestConnectorLogLines:
+    def test_strips_the_connector_response_prefix(self):
+        assert (
+            SetupWizard.strip_connector_log_prefix("<<< // hello")
+            == "// hello"
+        )
+
+    def test_strips_the_connector_command_prefix(self):
+        assert SetupWizard.strip_connector_log_prefix(">>> M117 hi") == "M117 hi"
+
+    def test_strips_the_connector_continuation_prefix(self):
+        """Multi-line entries only prefix the first line of the entry."""
+        assert SetupWizard.strip_connector_log_prefix("... // second") == "// second"
+
+    def test_keeps_lines_without_a_prefix(self):
+        assert SetupWizard.strip_connector_log_prefix("// hi") == "// hi"
+
+    def test_returns_none_for_empty_lines(self):
+        assert SetupWizard.strip_connector_log_prefix("") is None
+        assert SetupWizard.strip_connector_log_prefix("   ") is None
+        assert SetupWizard.strip_connector_log_prefix(None) is None
+
+    def test_unprefixed_lines_keep_their_leading_space(self):
+        assert SetupWizard.strip_connector_log_prefix(" indented") == " indented"
 
 
 class TestConnectorResponses:
@@ -741,13 +777,13 @@ class TestConnectorResponses:
         assert SetupWizard.connector_reads_responses(None) is True
         assert SetupWizard.connector_response_warning(None) is None
 
-    def test_other_connectors_do_not_deliver_responses(self):
-        assert SetupWizard.connector_reads_responses("moonraker") is False
+    def test_moonraker_connector_delivers_responses(self):
+        """The connector forwards its gcode log through the printer callbacks."""
+        assert SetupWizard.connector_reads_responses("moonraker") is True
+        assert SetupWizard.connector_response_warning("moonraker") is None
 
-    def test_warning_names_the_connector_and_the_planned_branch(self):
-        warning = SetupWizard.connector_response_warning("moonraker")
-        assert "moonraker" in warning
-        assert "feature branch" in warning
+    def test_unknown_connectors_are_reported_as_unverified(self):
+        assert SetupWizard.connector_reads_responses("something_new") is False
 
 
 class TestCheckConfigDir:
