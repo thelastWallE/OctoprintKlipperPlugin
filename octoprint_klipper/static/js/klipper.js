@@ -172,6 +172,7 @@ $(function () {
     self.klippyLogExists = ko.observable(false);
     self.klippyLogPollInterval = 2000; // ms
     self._klippyLogPollTimer = undefined;
+    self._klippyLogTailLines = [];
 
     self.filterRegex = ko.observable();
 
@@ -1224,6 +1225,46 @@ $(function () {
 
     // -- Live Klippy.log tail (tail -f equivalent) -----------------------
 
+    self._klippyLogNewLines = function (previous, current) {
+      previous = previous || [];
+      current = current || [];
+      var maxOverlap = Math.min(previous.length, current.length);
+      for (var overlap = maxOverlap; overlap > 0; overlap--) {
+        var matches = true;
+        for (var i = 0; i < overlap; i++) {
+          if (previous[previous.length - overlap + i] !== current[i]) {
+            matches = false;
+            break;
+          }
+        }
+        if (matches) {
+          return current.slice(overlap);
+        }
+      }
+      return current.slice();
+    };
+
+    self._isKlippyLogErrorLine = function (line) {
+      if (!line) return false;
+      var text = line.trim();
+      if (!text || /^(?:INFO:root:)?Stats\s/i.test(text)) return false;
+      return /(unable to |no communication with mcu|lost communication with mcu|timeout on |\bfailed\b|\bfailures?\b|\bfatal\b|\berrors?\b|\bexceptions?\b|\btraceback\b|\bshutdown\b|\bmalformed\b|\binvalid\b|\bis not valid\b|\bnot a valid\b|\bmissing required\b|\bcannot\b)/i.test(
+        text,
+      );
+    };
+
+    self._forwardNewKlippyLogErrors = function (lines) {
+      lines = lines || [];
+      var newLines = self._klippyLogNewLines(self._klippyLogTailLines || [], lines);
+      self._klippyLogTailLines = lines.slice();
+
+      _.each(newLines, function (line) {
+        if (self._isKlippyLogErrorLine(line)) {
+          self.logMessage(null, "error", _.escape(line.trim()), false);
+        }
+      });
+    };
+
     self.refreshKlippyLog = function () {
       var settings = {
         crossDomain: true,
@@ -1244,7 +1285,9 @@ $(function () {
           self.klippyLogError("");
           self.klippyLogPath(response["path"]);
           self.klippyLogExists(response["exists"] === true);
-          self.klippyLogLines(response["lines"] || []);
+          var lines = response["lines"] || [];
+          self.klippyLogLines(lines);
+          self._forwardNewKlippyLogErrors(lines);
         })
         .fail(function (xhr) {
           var message = gettext("Could not read klippy.log");
@@ -1365,7 +1408,7 @@ $(function () {
       return result;
     });
 
-    self.logMessage = function (timestamp, type = "info", message) {
+    self.logMessage = function (timestamp, type = "info", message, showPopup = true) {
       if (!timestamp) {
         let today = new Date();
         timestamp =
@@ -1376,7 +1419,7 @@ $(function () {
           ("0" + today.getSeconds()).slice(-2);
       }
 
-      if (type == "error" && self.settings.settings.plugins.klipper.configuration.hide_error_popups() !== true) {
+      if (type == "error" && showPopup && self.settings.settings.plugins.klipper.configuration.hide_error_popups() !== true) {
         self.showPopUp(type, "Error: ", message);
       }
 
