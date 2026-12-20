@@ -767,6 +767,20 @@ class TestConnectorLogLines:
     def test_unprefixed_lines_keep_their_leading_space(self):
         assert SetupWizard.strip_connector_log_prefix(" indented") == " indented"
 
+    def test_reports_the_direction_of_a_connector_line(self):
+        """A command must not be parsed as an answer (and vice versa)."""
+        assert SetupWizard.connector_log_line("<<< // ok") == ("received", "// ok")
+        assert SetupWizard.connector_log_line(">>> SAVE_CONFIG") == (
+            "sent",
+            "SAVE_CONFIG",
+        )
+        assert SetupWizard.connector_log_line("... continued") == (
+            "continued",
+            "continued",
+        )
+        assert SetupWizard.connector_log_line("// ok") == (None, "// ok")
+        assert SetupWizard.connector_log_line("   ") == (None, None)
+
 
 class TestConnectionInfo:
     """What the Setup Wizard shows about the active/configured connector.
