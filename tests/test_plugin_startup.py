@@ -37,6 +37,21 @@ def test_on_after_startup_expands_a_tilde_port(plugin_self):
     )
 
 
+def test_on_after_startup_leaves_serial_ports_alone_on_a_connector_setup(plugin_self):
+    """A connector has no virtual serial port; registering one adds a dead entry."""
+    plugin_self._settings.global_get.side_effect = lambda path: (
+        {"connector": "moonraker", "parameters": {"host": "10.0.0.5"}}
+        if list(path) == ["printerConnection", "preferred"]
+        else []
+    )
+    plugin_self._settings.get.return_value = "~/printer_data/comms/klippy.serial"
+
+    KlipperPlugin.on_after_startup(plugin_self)
+
+    plugin_self._settings.set.assert_not_called()
+    plugin_self._settings.global_set.assert_not_called()
+
+
 def test_no_notice_when_the_connector_is_not_installed(plugin_self):
     plugin_self._plugin_manager.get_plugin_info.return_value = None
 

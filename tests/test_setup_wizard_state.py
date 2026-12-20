@@ -110,6 +110,32 @@ def test_connection_info_shows_the_live_target_while_connected(plugin_self):
     assert connection["state"] == "Operational"
 
 
+def test_serial_connection_verifies_with_the_serial_handshake(plugin_self):
+    _stub_environment(plugin_self, None)
+
+    state = KlipperPlugin._get_setup_wizard_state(plugin_self)
+
+    assert state["connection"]["uses_serial"] is True
+    assert state["expected_status_response"] == SetupWizard.EXPECTED_STATUS_ERROR
+
+
+def test_a_connector_connection_verifies_with_a_logged_response(plugin_self):
+    """The connector never logs the serial handshake, so matching it would time out."""
+    _stub_environment(plugin_self, None)
+    plugin_self._settings.global_get.side_effect = lambda path: {
+        ("printerConnection", "preferred"): {
+            "connector": "moonraker",
+            "parameters": {"host": "10.0.0.5", "port": 7125},
+        }
+    }.get(tuple(path))
+    plugin_self._printer.connection_state = {"state": "Offline"}
+
+    state = KlipperPlugin._get_setup_wizard_state(plugin_self)
+
+    assert state["connection"]["uses_serial"] is False
+    assert state["expected_status_response"] == "<<< "
+
+
 def test_reports_a_dangling_klipper_symlink_as_a_warning(plugin_self, monkeypatch):
     """klippy.serial is a symlink to a pty that only exists while Klipper runs."""
     port = "/home/sven/printer_data/comms/klippy.serial"

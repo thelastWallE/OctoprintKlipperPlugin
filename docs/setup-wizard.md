@@ -15,11 +15,18 @@ Open it from **Settings → OctoKlipper → Basic → Run Setup Wizard**.
 | 3 | Config directory | Whether the config directory and base config resolve and exist |
 | 4 | Config tree | Walks `printer.cfg` and every `[include]`d file; reports missing includes |
 | 5 | Required sections | Which recommended sections are missing, and where they were found |
-| 6 | Serial port | Whether the Klipper virtual serial port is registered and present |
-| 7 | Error handling | Whether OctoPrint is set to `cancel` |
+| 6 | Serial port | Whether the Klipper virtual serial port is registered and present (**Skipped** when OctoPrint connects through another connector) |
+| 7 | Error handling | Whether OctoPrint is set to `cancel` (**Skipped** on a connector setup) |
 | 8 | Connect & verify | **Connect & send status** button: connects (if needed) and sends `status` automatically |
 | 9 | Slicer | Links to Klipper's slicer guidance |
 | 10 | Optional: Moonraker (experimental) | Whether the Moonraker Connector is installed |
+
+When OctoPrint connects through another connector (e.g. Moonraker), the
+**Serial port** and **Error handling** steps are rendered as **Skipped**: there
+is no virtual serial port and no serial connection, so their fixes would change
+serial settings that have no effect. Startup follows the same rule: with a
+connector configured, OctoKlipper leaves the serial port settings untouched, so
+no dead `klippy.serial` entry appears in OctoPrint's connection dialog.
 
 Each step shows a status (`OK`, `Warning`, `Problem`, `Info`, `Skipped`), a short
 explanation, and a link to the relevant Klipper documentation. In the
@@ -78,19 +85,27 @@ Sections are reported with a severity:
 | **warning** | `[virtual_sdcard]`, `[pause_resume]` — recommended for an OctoPrint setup |
 | **info** | `[exclude_object]`, `[save_variables]`, `[idle_timeout]`, `[respond]` |
 
-## Step 8 — the expected error
+## Step 8 — what proves the connection
 
-When OctoPrint sends `status` over the virtual serial port, Klipper runs its
-startup config load. If `printer.cfg` cannot be read, Klipper reports:
+On the **serial connector**, OctoPrint talks to Klipper over the virtual serial
+port. When it sends `status`, Klipper runs its startup config load. If
+`printer.cfg` cannot be read, Klipper reports:
 
 ```
 Unable to open config file <path>
 ```
 
-**This error is the expected success signal.** It proves OctoPrint reached
-Klipper over the virtual serial port. The wizard states this explicitly and does
-not treat a matching message as a failure — only a *different* outcome (a
-timeout, or no response at all) is reported as a problem.
+**This error is the expected success signal** on the serial connector. It
+proves OctoPrint reached Klipper over the virtual serial port. The wizard states
+this explicitly and does not treat a matching message as a failure — only a
+*different* outcome (a timeout, or no response at all) is reported as a problem.
+
+**Connectors such as Moonraker** do not run that handshake, so the config-file
+error never appears there. Their logged responses do: the connector prefixes
+every printer response with `<<< `, and *any* such line counts as success — even
+an error reply proves that OctoPrint and Klipper are talking. The backend picks
+the token in `SetupWizard.expected_status_response()` and exposes it as
+`expected_status_response`; the wizard matches terminal lines against it.
 
 ### Automated "Connect & send status"
 
@@ -110,18 +125,19 @@ OctoPrint's existing connection and terminal APIs directly):
 3. Otherwise it sends `status` via `OctoPrint.control.sendGcode("status")` and
    watches the terminal's live data stream (the same `logs` the core Terminal
    tab renders, via a `fromCurrentData` hook) for up to 10 seconds.
-4. As soon as a line containing the expected `Unable to open config file`
-   text arrives, the check finishes immediately and reports success — it does
-   not wait out the rest of the timeout.
+4. As soon as a line containing the expected token arrives (the config-file
+   error on the serial connector, a `<<< ` response line on a connector), the
+   check finishes immediately and reports success — it does not wait out the
+   rest of the timeout.
 5. If no matching line arrives within 10 seconds, it reports a timeout instead
-   (hinting to check the Klipper service and the configured port); if the
+   (hinting to check the Klipper service and the connection settings); if the
    initial connect attempt never reaches `isOperational` within 20 seconds, it
    reports a connect failure instead.
 
 The captured terminal lines are shown live in the step so the raw exchange is
-visible, not just the final verdict. This step is **skipped** for the Moonraker
-connector (see below) because `status` is a Klipper serial command the connector
-does not speak.
+visible, not just the final verdict. The step runs for **every** connector: on
+the serial connector it waits for the config-file error, on a connector for the
+first logged printer response.
 
 ## Fixes the wizard can apply
 
@@ -299,6 +315,7 @@ connector and its `parameters`) and `Printer.connection_state` (the live target)
 | `connected` | whether a printer is connected at all (`{"state": "Offline"}` means no) |
 | `host`, `port` | live target when connected, otherwise the configured one |
 | `apikey_set` | whether an API key is configured — **the key itself is never sent to the browser** |
+| `uses_serial` | `true` only for the serial connector; the wizard then runs the serial-port step instead of skipping it |
 | `state` | OctoPrint's connection state string (`Operational`, `Offline`, …) |
 
 The step renders that as *"Moonraker Connector 0.1.2 is installed. Connected to
@@ -306,6 +323,15 @@ The step renders that as *"Moonraker Connector 0.1.2 is installed. Connected to
 the user can see which Moonraker OctoKlipper actually talks to. Only an allowlist
 of fields is copied; unknown connector parameters are dropped on purpose, so a
 future connector cannot leak a secret through this block.
+
+### What stays on the OctoPrint host
+
+The connector only carries the printer connection. The config editor, macro
+parsing, "Save Variables" and the config/log path checks read files on the
+OctoPrint host (the configured `config_path` / `logpath`). When Moonraker runs
+on another machine, those files are not local and the editor cannot see them;
+sending macros, reading responses and restarting Klipper through gcode still
+work, because those go through the connection.
 
 ### Startup notice
 
@@ -361,7 +387,9 @@ connector plugin.
 Because *every* connector reaches OctoKlipper this way (the serial connector
 also logs `<<< ` / `>>> `, verified in OctoPrint 2.0.3), there is no such thing
 as a connector whose responses never arrive: **Connect & verify** always runs,
-and there is no per-connector warning. The serial hook is kept because the log
+and there is no per-connector warning. Its success token comes from
+`SetupWizard.expected_status_response()`: the serial handshake error for the
+serial connector, the `<<< ` response prefix otherwise. The serial hook is kept because the log
 line is `sanitize_ascii()`-cleaned (non-ASCII becomes `?`, trailing blanks are
 stripped) and also carries terminal chatter such as `Changing monitoring state`.
 
@@ -378,10 +406,6 @@ otherwise report as "not installed".
 
 A plugin that has just been installed is only loaded (and therefore detectable)
 after OctoPrint has been restarted.
-
-If the Moonraker connector is selected, **step 8 is skipped** — `status` is a
-Klipper serial command the Moonraker connector does not speak. The step instead
-reports that verification is not available for that connector.
 
 ### Why the connection panel had to change
 
@@ -439,9 +463,9 @@ Example Response (abridged):
         "check": { "registered": true, "port_exists": false, "ok": false, "suggestion": null },
         "error_handling": { "current": "disconnect", "expected": "cancel", "ok": false }
       },
-      "connection": { "replace_connection_panel": true, "connector": "serial" },
+      "connection": { "replace_connection_panel": true, "connector": "serial", "uses_serial": true },
       "moonraker": { "installed": false, "version": null, "experimental": true, "warning": "...", "port": 7125 },
-      "expected_status_error": "Unable to open config file"
+      "expected_status_response": "Unable to open config file"
     }
 
 ### `applySetupWizard`

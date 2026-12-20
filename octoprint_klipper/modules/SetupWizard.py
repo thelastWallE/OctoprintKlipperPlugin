@@ -170,6 +170,10 @@ CONNECTOR_LOG_PREFIXES = (
     ("... ", "continued"),
 )
 
+# Every connector logs printer responses with this prefix, so the wizard can
+# accept any such line as proof that OctoPrint reached Klipper.
+CONNECTOR_RESPONSE_PREFIX = "<<< "
+
 
 def _mapping(value):
     """``value`` as a mapping, or an empty one for anything else."""
@@ -211,11 +215,15 @@ def connection_info(preferred, live_state=None):
     host = _text(live.get("host")) or _text(parameters.get("host"))
     port = _port(live.get("port")) or _port(parameters.get("port"))
     state = _text(live.get("state"))
+    connector = connector or SERIAL_CONNECTOR
 
     return {
-        "connector": connector or SERIAL_CONNECTOR,
+        "connector": connector,
         # "Offline" is what OctoPrint reports while nothing is connected.
         "connected": bool(_text(live.get("connector"))) and state != "Offline",
+        # Connector setups (e.g. Moonraker) do not use the virtual serial port,
+        # so the wizard hides the serial diagnostics and fixes for them.
+        "uses_serial": connector == SERIAL_CONNECTOR,
         "host": host,
         "port": port,
         "apikey_set": bool(parameters.get("apikey") or live.get("apikey")),
@@ -269,6 +277,19 @@ def moonraker_startup_notice(plugin_info):
         "instead of the serial port. The connector is still under development, "
         "so both plugins may still show rough edges."
     ) % {"version": info["version"] or gettext("unknown version")}
+
+
+def expected_status_response(connector):
+    """The text that proves OctoPrint reached Klipper over ``connector``.
+
+    The serial connector's handshake logs Klipper's "Unable to open config file"
+    error after ``status``; that is its success signal. Connectors do not run
+    the handshake, so they never log that line — any response they log counts
+    instead (even an error reply proves the connection).
+    """
+    if connector == SERIAL_CONNECTOR:
+        return EXPECTED_STATUS_ERROR
+    return CONNECTOR_RESPONSE_PREFIX
 
 
 def connector_log_line(line):

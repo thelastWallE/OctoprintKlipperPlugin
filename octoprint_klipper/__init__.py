@@ -331,6 +331,14 @@ class KlipperPlugin(
                 only_logging=False,
             )
 
+        # A connector setup (e.g. Moonraker) has no virtual serial port;
+        # registering one would only add a dead entry to OctoPrint's port list.
+        connection = SetupWizard.connection_info(
+            self._settings.global_get(["printerConnection", "preferred"]), None
+        )
+        if not connection["uses_serial"]:
+            return
+
         # OctoPrint passes additional ports to glob.glob(), which does not
         # expand "~" or environment variables, so a tilde path never shows up in
         # its port list and cannot be opened. Older versions stored the modern
@@ -1124,6 +1132,10 @@ class KlipperPlugin(
         preferred_connection = self._settings.global_get(
             ["printerConnection", "preferred"]
         )
+        connection = SetupWizard.connection_info(
+            preferred_connection,
+            getattr(self._printer, "connection_state", None),
+        )
 
         return dict(
             environment=dict(
@@ -1172,13 +1184,12 @@ class KlipperPlugin(
                 replace_connection_panel=self._settings.get_boolean(
                     ["connection", "replace_connection_panel"]
                 ),
-                **SetupWizard.connection_info(
-                    preferred_connection,
-                    getattr(self._printer, "connection_state", None),
-                ),
+                **connection,
             ),
             moonraker=SetupWizard.check_moonraker(moonraker_info),
-            expected_status_error=SetupWizard.EXPECTED_STATUS_ERROR,
+            expected_status_response=SetupWizard.expected_status_response(
+                connection["connector"]
+            ),
         )
 
     def _apply_setup_wizard(self, data):
