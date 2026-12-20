@@ -658,6 +658,103 @@ class TestCheckKlipperHost:
         assert result["path_exists"] is True
         assert result["service_state"] == "running"
 
+    def test_running_service_with_a_failed_start_is_an_error(self):
+        """A running unit says nothing about Klipper's own configure attempt."""
+        result = SetupWizard.check_klipper_host(
+            "Linux", "/home/pi/klipper", True, "running", "mcu 'mcu': Unable to connect"
+        )
+        assert result["status"] == "error"
+        assert "mcu 'mcu': Unable to connect" in result["reason"]
+
+    def test_failed_start_error_names_the_remedy(self):
+        result = SetupWizard.check_klipper_host(
+            "Linux", "/home/pi/klipper", True, "running", "mcu 'mcu': Unable to connect"
+        )
+        assert "FIRMWARE_RESTART" in result["reason"]
+
+    def test_no_startup_error_keeps_a_running_service_ok(self):
+        result = SetupWizard.check_klipper_host(
+            "Linux", "/home/pi/klipper", True, "running", None
+        )
+        assert result["status"] == "ok"
+        assert result["startup_error"] is None
+
+    def test_echoes_the_startup_error(self):
+        result = SetupWizard.check_klipper_host(
+            "Linux", "/home/pi/klipper", True, "running", "Error configuring printer"
+        )
+        assert result["startup_error"] == "Error configuring printer"
+
+    def test_unsupported_platform_still_wins_over_a_startup_error(self):
+        result = SetupWizard.check_klipper_host(
+            "Windows", "C:/klipper", True, "running", "mcu 'mcu': Unable to connect"
+        )
+        assert result["status"] == "warning"
+
+
+class TestKlipperStartupError:
+    """Klippy's log names the cause, but only its last start attempt counts.
+
+    Klipper does not retry a failed configure, so the failure it logged last is
+    still the printer's state — and a failure an older attempt logged must not
+    be reported after a later, successful start.
+    """
+
+    def test_mcu_connect_failure_is_reported(self):
+        lines = [
+            "Starting Klippy...",
+            "Args: ['/home/sven/klipper/klippy/klippy.py', 'printer.cfg']",
+            "Git version: 'v0.14.0-8-gf7e0207c'",
+            "mcu 'mcu': Unable to connect",
+            'Once the underlying issue is corrected, use the',
+            '"FIRMWARE_RESTART" command to reset the firmware, reload the',
+            "config, and restart the host software.",
+            "Error configuring printer",
+        ]
+        assert SetupWizard.klipper_startup_error(lines) == "mcu 'mcu': Unable to connect"
+
+    def test_hint_lines_are_not_mistaken_for_the_cause(self):
+        lines = [
+            "Args: ['klippy.py']",
+            '"FIRMWARE_RESTART" command to reset the firmware, reload the',
+            "Error configuring printer",
+        ]
+        assert SetupWizard.klipper_startup_error(lines) == "Error configuring printer"
+
+    def test_config_error_is_reported(self):
+        lines = [
+            "Args: ['klippy.py']",
+            "Config error",
+            "Traceback (most recent call last):",
+            "configfile.error: Option 'serial' is not valid in section 'mcu'",
+        ]
+        assert SetupWizard.klipper_startup_error(lines) == (
+            "configfile.error: Option 'serial' is not valid in section 'mcu'"
+        )
+
+    def test_a_later_successful_start_clears_the_old_failure(self):
+        lines = [
+            "Args: ['klippy.py']",
+            "mcu 'mcu': Unable to connect",
+            "Error configuring printer",
+            "Args: ['klippy.py']",
+            "Stats 1.0: gcodein=0 print_time=0.0 buffer_time=0.0",
+        ]
+        assert SetupWizard.klipper_startup_error(lines) is None
+
+    def test_missing_or_empty_lines_report_nothing(self):
+        assert SetupWizard.klipper_startup_error([]) is None
+        assert SetupWizard.klipper_startup_error(None) is None
+
+    def test_unrelated_lines_report_nothing(self):
+        assert (
+            SetupWizard.klipper_startup_error(
+                ["Args: ['klippy.py']", "Stats 1.0: gcodein=0 buffer_time=0.0"]
+            )
+            is None
+        )
+
+
 
 class _AttributePluginInfo:
     """Attribute-based PluginInfo, like OctoPrint 2.0's (no dict access)."""

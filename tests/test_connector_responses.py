@@ -204,7 +204,24 @@ def test_error_lines_are_logged_as_errors(plugin_self):
     ):
         respond(plugin_self, "<<< !! Move out of range: 300.000 0.000 0.000 [0.000]")
 
-    assert errors == [" Move out of range: 300.000 0.000 0.000 [0.000]"]
+    assert errors == ["Move out of range: 300.000 0.000 0.000 [0.000]"]
+
+
+def test_connector_state_errors_are_logged_without_prefix_padding(plugin_self):
+    """The connector reports Klipper's state as "!!! <text>".
+
+    Stripping only the exclamation marks left the separating space behind, so
+    the log and the error popup read " Klipper experienced an error ...".
+    """
+    errors = []
+
+    with mock.patch(
+        "octoprint_klipper.logger.log_error",
+        side_effect=lambda _plugin, msg, **kwargs: errors.append(msg),
+    ):
+        respond(plugin_self, "<<< !!! Klipper experienced an error during startup")
+
+    assert errors == ["Klipper experienced an error during startup"]
 
 
 def test_consecutive_comment_lines_are_buffered_then_flushed(plugin_self):

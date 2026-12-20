@@ -1,15 +1,33 @@
-"""Restart commands must handle sudo-protected service restart commands (#85)."""
+"""Restart commands must handle sudo-protected service restarts and work in Klipper's error state.
+
+The service restart can need a sudo password, which OctoPrint's system command
+shell cannot prompt for. Host and Firmware restarts must also work while Klipper
+is in its error state (e.g. after "mcu 'mcu': Unable to connect"), when
+OctoPrint's ``/api/printer/command`` refuses to send anything (409).
+"""
 from pathlib import Path
 from unittest import mock
 
 import pytest
+from octoprint.access.permissions import Permissions
 
 from octoprint_klipper import KlipperPlugin
 
 ROOT = Path(__file__).resolve().parent.parent
+TAB = ROOT / "octoprint_klipper" / "templates" / "klipper_tab_main.jinja2"
 SETTINGS = ROOT / "octoprint_klipper" / "templates" / "klipper_settings_dialog.jinja2"
 JS = ROOT / "octoprint_klipper" / "static" / "js" / "klipper.js"
 CLIENT_JS = ROOT / "octoprint_klipper" / "static" / "clientjs" / "klipper.js"
+
+
+def _allow_permission():
+    return mock.patch.object(
+        type(Permissions.PLUGIN_KLIPPER_CONFIG), "can", lambda self: True
+    )
+
+
+def _jsonify_to_dict():
+    return mock.patch("octoprint_klipper.flask.jsonify", side_effect=lambda **kw: kw)
 
 
 def _route_jsonify():
@@ -71,6 +89,63 @@ def test_the_system_menu_restart_falls_back_to_host_when_type_is_unset(plugin_se
     commands = KlipperPlugin.get_additional_commands(plugin_self)
 
     assert commands[0]["command"] == "RESTART"
+
+
+def test_firmware_restart_uses_the_configured_command(plugin_self):
+    plugin_self._settings.get.return_value = "FIRMWARE_RESTART"
+
+    with _allow_permission(), _jsonify_to_dict():
+        result = KlipperPlugin._send_restart_command(plugin_self, "FIRMWARE")
+
+    plugin_self._settings.get.assert_called_once_with(
+        ["configuration", "restart_firmware_command"]
+    )
+    plugin_self._printer.commands.assert_called_once_with("FIRMWARE_RESTART")
+    assert result == {"status": "ok", "command": "FIRMWARE_RESTART"}
+
+
+def test_host_restart_uses_the_configured_command(plugin_self):
+    plugin_self._settings.get.return_value = "RESTART"
+
+    with _allow_permission(), _jsonify_to_dict():
+        KlipperPlugin._send_restart_command(plugin_self, "HOST")
+
+    plugin_self._settings.get.assert_called_once_with(
+        ["configuration", "restart_host_command"]
+    )
+    plugin_self._printer.commands.assert_called_once_with("RESTART")
+
+
+def test_unknown_restart_type_is_rejected(plugin_self):
+    with _allow_permission(), _jsonify_to_dict():
+        result = KlipperPlugin._send_restart_command(plugin_self, "REBOOT")
+
+    plugin_self._printer.commands.assert_not_called()
+    assert result["status"] == "error"
+
+
+def test_an_empty_command_is_reported_instead_of_sent(plugin_self):
+    plugin_self._settings.get.return_value = ""
+
+    with _allow_permission(), _jsonify_to_dict():
+        result = KlipperPlugin._send_restart_command(plugin_self, "FIRMWARE")
+
+    plugin_self._printer.commands.assert_not_called()
+    assert result["status"] == "error"
+
+
+def test_restart_requires_the_plugin_config_permission(plugin_self):
+    with mock.patch.object(
+        type(Permissions.PLUGIN_KLIPPER_CONFIG), "can", lambda self: False
+    ), mock.patch("octoprint_klipper.flask.abort", side_effect=RuntimeError("403")):
+        with pytest.raises(RuntimeError):
+            KlipperPlugin._send_restart_command(plugin_self, "FIRMWARE")
+
+    plugin_self._printer.commands.assert_not_called()
+
+
+def test_the_api_command_is_whitelisted(plugin_self):
+    assert "restartPrinter" in KlipperPlugin.get_api_commands(plugin_self)
 
 
 def test_service_restart_reports_password_required_when_sudo_asks(plugin_self):
@@ -181,3 +256,23 @@ def test_the_system_menu_restart_honors_the_selected_restart_type():
     assert "restart_firmware_command" in hook
     assert "OctoPrint.control.sendGcode" in hook
     assert "_restartServiceRequest" in hook
+
+
+def test_restart_buttons_are_enabled_in_the_error_state():
+    html = TAB.read_text(encoding="utf-8")
+
+    assert "isActive() || connectionState.isError()" in html
+
+
+def test_the_service_restart_does_not_need_a_connection():
+    html = TAB.read_text(encoding="utf-8")
+
+    service = html.split('id="klipper-restart-service"', 1)[1]
+    assert "enable: isActive()" not in service.split(">", 1)[0]
+
+
+def test_the_tab_sends_restarts_through_the_plugin_api():
+    source = JS.read_text(encoding="utf-8")
+
+    assert "restartPrinter" in source
+    assert "restartPrinter" in CLIENT_JS.read_text(encoding="utf-8")

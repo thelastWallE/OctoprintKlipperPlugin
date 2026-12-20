@@ -60,6 +60,18 @@
     return this.base.simpleApiCommand("klipper", "applySetupWizard", data, opts);
   };
 
+  // Sends the configured host/firmware restart command through the plugin:
+  // OctoPrint's printer-command API refuses to send while the printer is not
+  // operational, which is exactly Klipper's state after a shutdown.
+  OctoKlipperClient.prototype.restartPrinter = function (restartType, opts) {
+    return this.base.simpleApiCommand(
+      "klipper",
+      "restartPrinter",
+      { restartType: restartType },
+      opts,
+    );
+  };
+
   OctoKlipperClient.prototype.saveParsedMacros = function (parsedMacros, opts) {
     return this.base.postJson(this.url + "config/saveParsedMacros", { parsedMacros: parsedMacros }, opts);
   };

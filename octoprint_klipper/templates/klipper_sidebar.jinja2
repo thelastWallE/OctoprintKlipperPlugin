@@ -41,6 +41,18 @@
       data-bind="css: {disabled: !connectionState.isErrorOrClosed()}, enable: connectionState.isErrorOrClosed() && loginState.isUser()">{{ _('Printer Profile') }}</label>
     <select id="connection_printers"
       data-bind="options: connectionPrinterOptions, optionsText: 'name', optionsValue: 'id', value: connectionSelectedPrinter, css: {disabled: !connectionState.isErrorOrClosed()}, enable: connectionState.isErrorOrClosed() && loginState.isUser()"></select>
+
+    {# OctoPrint's own connection dialog has this checkbox; without it the
+       chosen connector and its parameters are forgotten with the next browser
+       session. Only 2.0 can pass "save" to the connection API. #}
+    {% if templates.connection_options is defined %}
+    <label class="checkbox" for="klipper_connection_save">
+      <input type="checkbox" id="klipper_connection_save"
+        data-bind="checked: saveConnectionSettings, css: {disabled: !connectionState.isErrorOrClosed()}, enable: connectionState.isErrorOrClosed() && loginState.isUser()">
+      {{ _('Set as default connection settings') }}
+    </label>
+    {% endif %}
+
     <button class="btn btn-block"
       data-bind="click: connect, text: connectionState.buttonText(), enable: loginState.isUser()">{{ _('Connect') }}</button>
 

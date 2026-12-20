@@ -61,7 +61,6 @@ def test_no_notice_when_the_connector_is_not_installed(plugin_self):
         "moonraker_connector"
     )
     plugin_self._plugin_manager.send_plugin_message.assert_not_called()
-    assert plugin_self._moonraker_info is None
 
 
 def test_notice_is_sent_to_clients_and_kept_for_the_ui(plugin_self):
@@ -75,11 +74,10 @@ def test_notice_is_sent_to_clients_and_kept_for_the_ui(plugin_self):
     assert data["type"] == "PopUp"
     assert data["subtype"] == "notice"
     assert "0.1.2" in data["payload"]
-    assert plugin_self._moonraker_info == {"version": "0.1.2"}
 
 
 def test_template_vars_expose_the_notice(plugin_self):
-    plugin_self._moonraker_info = {"version": "0.1.2"}
+    plugin_self._plugin_manager.get_plugin_info.return_value = {"version": "0.1.2"}
     plugin_self._resolve_logpath.return_value = "C:/tmp"
     plugin_self._resolve_config_path.return_value = "C:/tmp"
     plugin_self._resolve_baseconfig.return_value = "C:/tmp"
@@ -88,6 +86,39 @@ def test_template_vars_expose_the_notice(plugin_self):
 
     assert "0.1.2" in variables["moonraker_notice"]
     assert variables["moonraker_notice_version"] == "0.1.2"
+
+
+def test_template_vars_look_up_the_connector_instead_of_a_cached_none(plugin_self):
+    """The connector can be installed after OctoKlipper started.
+
+    ``on_after_startup`` only snapshots the plugin info; the template vars are
+    rendered per page, so a startup-time ``None`` must not hide the notice for
+    the rest of the process.
+    """
+    plugin_self._plugin_manager.get_plugin_info.return_value = {"version": "0.1.2"}
+    plugin_self._resolve_logpath.return_value = "C:/tmp"
+    plugin_self._resolve_config_path.return_value = "C:/tmp"
+    plugin_self._resolve_baseconfig.return_value = "C:/tmp"
+
+    variables = KlipperPlugin.get_template_vars(plugin_self)
+
+    plugin_self._plugin_manager.get_plugin_info.assert_called_with(
+        "moonraker_connector"
+    )
+    assert "0.1.2" in variables["moonraker_notice"]
+
+
+def test_template_vars_drop_the_notice_when_the_connector_is_gone(plugin_self):
+    """A stale startup snapshot must not keep a removed connector noticed."""
+    plugin_self._plugin_manager.get_plugin_info.return_value = None
+    plugin_self._resolve_logpath.return_value = "C:/tmp"
+    plugin_self._resolve_config_path.return_value = "C:/tmp"
+    plugin_self._resolve_baseconfig.return_value = "C:/tmp"
+
+    variables = KlipperPlugin.get_template_vars(plugin_self)
+
+    assert variables["moonraker_notice"] is None
+    assert variables["moonraker_notice_version"] is None
 
 
 def test_connected_event_handles_a_payload_without_baudrate(plugin_self):

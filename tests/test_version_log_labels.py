@@ -57,8 +57,8 @@ def test_firmware_version_gcode_logs_hostversion_installed_to_file_only(plugin_s
     with mock.patch(
         "octoprint_klipper.utils.extra.send_message"
     ) as send_message, mock.patch("octoprint_klipper.utils.logger.log_info") as log_info:
-        result = KlipperPlugin.on_parse_gcode(
-            plugin_self, None, "FIRMWARE_VERSION:v0.14.0-8-gf7e0207c"
+        result = KlipperPlugin._handle_response_line(
+            plugin_self, "FIRMWARE_VERSION:v0.14.0-8-gf7e0207c"
         )
 
     assert result.startswith("FIRMWARE_VERSION:")

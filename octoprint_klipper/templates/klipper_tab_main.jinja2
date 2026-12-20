@@ -122,19 +122,19 @@
         <div class="controls">
           <label class="control-label small"><i class="icon-refresh"></i> {{ _("Restart") }}</label>
           <button id="klipper-restart-host" class="btn btn-block btn-small"
-            data-bind="click: requestRestart('HOST'), enable: isActive()"
+            data-bind="click: requestRestart('HOST'), enable: isActive() || connectionState.isError()"
             title="{{ _('This will cause the host software to reload its config and perform an internal reset') }}">
             {{ _("Host") }}
           </button>
           <button id="klipper-restart-firmware" class="btn btn-block btn-small"
-            data-bind="click: requestRestart('FIRMWARE'), enable: isActive()"
+            data-bind="click: requestRestart('FIRMWARE'), enable: isActive() || connectionState.isError()"
             title="{{ _('Similar to a host restart, but also clears any error state from the micro-controller') }}">
             {{ _("Firmware") }}
           </button>
           </br>
           <!-- ko if: settings.settings.plugins.klipper.configuration.restart_service_system_command -->
           <button id="klipper-restart-service" class="btn btn-block btn-small"
-            data-bind="visible: hasPermKo('CONFIG'), click: requestRestart('SYSTEMCOMMAND'), enable: isActive()"
+            data-bind="visible: hasPermKo('CONFIG'), click: requestRestart('SYSTEMCOMMAND'), enable: true"
             title="{{ _('This will cause the host klipper service to immediately stop and restart!') }}&#13;{{ _('You can set this command in the settings.') }}&#13;{{ _('Actual command:') }}">
             {{ _("Service") }}
           </button>

@@ -707,6 +707,37 @@ Example Response:
 
 ---
 
+## Printer Restart Endpoint
+
+### Endpoint: `plugin/klipper/restartPrinter`
+
+Method: POST
+
+Sends the configured host or firmware restart command to the printer. Unlike
+OctoPrint's `/api/printer/command`, this also works while the printer is not
+operational — Klipper's state after a shutdown or a failed MCU connect — which is
+exactly when `FIRMWARE_RESTART` is needed. Connectors forward the command over
+their own connection. Requires the `PLUGIN_KLIPPER_CONFIG` permission; only the
+configured restart commands can be sent (this is not an arbitrary gcode sender).
+
+Request Body:
+
+    {
+      "command": "restartPrinter",
+      "restartType": "FIRMWARE"
+    }
+
+`restartType` is `HOST` or `FIRMWARE`.
+
+Example Response:
+
+    {
+      "status": "ok",
+      "command": "FIRMWARE_RESTART"
+    }
+
+---
+
 ## Download Endpoints
 
 These are served by Tornado `LargeResponseHandler` routes and require the

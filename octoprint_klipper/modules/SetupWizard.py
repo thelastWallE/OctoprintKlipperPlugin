@@ -170,8 +170,8 @@ CONNECTOR_LOG_PREFIXES = (
     ("... ", "continued"),
 )
 
-# Every connector logs printer responses with this prefix, so the wizard can
-# accept any such line as proof that OctoPrint reached Klipper.
+# Every connector logs printer responses with this prefix; the wizard accepts
+# any printer reply as proof and shows this one as the usual answer.
 CONNECTOR_RESPONSE_PREFIX = "<<< "
 
 
@@ -280,12 +280,12 @@ def moonraker_startup_notice(plugin_info):
 
 
 def expected_status_response(connector):
-    """The text that proves OctoPrint reached Klipper over ``connector``.
+    """The text the wizard shows as the usual answer over ``connector``.
 
-    The serial connector's handshake logs Klipper's "Unable to open config file"
-    error after ``status``; that is its success signal. Connectors do not run
-    the handshake, so they never log that line — any response they log counts
-    instead (even an error reply proves the connection).
+    Any printer reply proves the connection — an error reply included — so this
+    only labels what the user will probably see. The serial connector's
+    handshake logs Klipper's "Unable to open config file" error after
+    ``status``; connectors log the prefix of a printer response line instead.
     """
     if connector == SERIAL_CONNECTOR:
         return EXPECTED_STATUS_ERROR
@@ -324,9 +324,9 @@ def strip_connector_log_prefix(line):
     return connector_log_line(line)[1]
 
 
-# Klipper raises this when it cannot read printer.cfg. Seeing it in the terminal
-# after sending "status" is the documented proof that OctoPrint reached Klipper
-# over the virtual serial port — it is a SUCCESS signal, not a failure.
+# Klipper raises this when it cannot read printer.cfg. It is the usual answer
+# over the virtual serial port, so the wizard shows it as a hint — it is not
+# required, any reply from the printer verifies the connection.
 EXPECTED_STATUS_ERROR = "Unable to open config file"
 
 
@@ -969,7 +969,52 @@ def interpret_service_state(output):
     return "unknown"
 
 
-def check_klipper_host(platform_name, path, path_exists, service_state):
+# Klippy writes a "Starting Klippy..." banner (whose second line is the exact
+# Args line) before every configure attempt and never retries a failed one, so
+# only the lines after the last banner describe the printer's current state.
+KLIPPER_LOG_START_MARKERS = ("Starting Klippy...", "Args: ")
+KLIPPER_LOG_TAIL_LINES = 200
+
+# Lines that mean Klipper's configure attempt failed. The first match in a
+# banner block is the cause; "Error configuring printer" only summarises it.
+KLIPPER_LOG_START_ERRORS = (
+    "Unable to connect",
+    "Unable to open serial port",
+    "configfile.error",
+    "Error configuring printer",
+)
+
+
+def klipper_startup_error(lines):
+    """Return the fatal line of Klipper's last start attempt, or ``None``.
+
+    A running Klipper service does not mean Klipper configured the printer:
+    ``mcu 'mcu': Unable to connect`` leaves Klippy in the error state, and it
+    never retries by itself. The log keeps older failures too, so the lines are
+    scanned from the last startup banner onwards — a later successful start
+    therefore clears an older failure instead of reporting it.
+
+    Args:
+        lines (iterable): the tail of ``klippy.log``, newest last.
+
+    Returns:
+        str, optional: the first fatal line of the last start attempt, or
+        ``None`` when that attempt did not fail (or no banner is in the tail).
+    """
+    lines = list(lines or [])
+    start = 0
+    for index, line in enumerate(lines):
+        if any(line.startswith(marker) for marker in KLIPPER_LOG_START_MARKERS):
+            start = index
+    for line in lines[start:]:
+        if any(marker in line for marker in KLIPPER_LOG_START_ERRORS):
+            return line.strip()
+    return None
+
+
+def check_klipper_host(
+    platform_name, path, path_exists, service_state, startup_error=None
+):
     """Report whether a usable Klipper host is present on this machine.
 
     Klipper's host software (klippy) is **Linux-only** — its install docs assume
@@ -984,11 +1029,15 @@ def check_klipper_host(platform_name, path, path_exists, service_state):
         path (str): the resolved Klipper install path.
         path_exists (bool): whether that directory exists.
         service_state (str): from :func:`interpret_service_state`.
+        startup_error (str, optional): the fatal line of Klipper's last start
+            attempt, from :func:`klipper_startup_error`. A running unit only
+            means the process is alive; Klippy can have failed to configure the
+            printer (and stays in that state until FIRMWARE_RESTART).
 
     Returns:
         dict: ``status`` (ok/warning/error/info), ``supported``, ``reason``,
-        ``docs``, plus the echoed ``path``, ``path_exists`` and
-        ``service_state``.
+        ``docs``, plus the echoed ``path``, ``path_exists``, ``service_state``
+        and ``startup_error``.
     """
     supported = platform_name == "Linux"
 
@@ -1003,6 +1052,13 @@ def check_klipper_host(platform_name, path, path_exists, service_state):
     elif not path_exists:
         status = "warning"
         reason = gettext("No Klipper installation found at %(path)s.") % {"path": path}
+    elif startup_error:
+        status = "error"
+        reason = gettext(
+            "Klipper's last start attempt failed: %(error)s. Klipper does not "
+            "retry by itself — fix the cause, then restart the Klipper service "
+            "or run FIRMWARE_RESTART."
+        ) % {"error": startup_error}
     elif service_state == "running":
         status = "ok"
         reason = gettext("The Klipper service is running.")
@@ -1033,6 +1089,7 @@ def check_klipper_host(platform_name, path, path_exists, service_state):
         path=path,
         path_exists=bool(path_exists),
         service_state=service_state,
+        startup_error=startup_error,
     )
 
 
